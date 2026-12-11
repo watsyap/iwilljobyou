@@ -1,0 +1,204 @@
+import enum
+from datetime import datetime, timezone
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    TypeDecorator,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.core.db import Base
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class UTCDateTime(TypeDecorator):
+    """Время в UTC. SQLite теряет часовой пояс, поэтому храним без него и возвращаем с UTC."""
+
+    impl = DateTime
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect) -> datetime | None:
+        if value is None:
+            return None
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+    def process_result_value(self, value: datetime | None, dialect) -> datetime | None:
+        if value is None:
+            return None
+        return value.replace(tzinfo=timezone.utc)
+
+
+class BotKind(str, enum.Enum):
+    SEEKER = "seeker"
+    EMPLOYER = "employer"
+
+
+class UserMixin:
+    tg_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    username: Mapped[str | None] = mapped_column(String(64))
+    full_name: Mapped[str | None] = mapped_column(String(256))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    last_seen_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    blocked_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    blocked_by: Mapped[int | None] = mapped_column(BigInteger)
+    # Удаление стирает личные данные, но строка остаётся: иначе пробный период выдавался бы заново
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+    @property
+    def is_blocked(self) -> bool:
+        return self.blocked_at is not None
+
+
+class Seeker(UserMixin, Base):
+    __tablename__ = "seekers"
+
+    trial_until: Mapped[datetime] = mapped_column(UTCDateTime)
+
+
+class Employer(UserMixin, Base):
+    __tablename__ = "employers"
+
+
+UserModel = type[Seeker] | type[Employer]
+
+MODEL_BY_KIND: dict[BotKind, UserModel] = {
+    BotKind.SEEKER: Seeker,
+    BotKind.EMPLOYER: Employer,
+}
+
+
+class AdminSession(Base):
+    __tablename__ = "admin_sessions"
+
+    tg_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    bot_kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class Task(Base):
+    """Очередь задач для worker: сбор источников, AI-адаптация CV и т. п."""
+
+    __tablename__ = "tasks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(64))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class KV(Base):
+    __tablename__ = "kv"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class Source(Base):
+    """Подключённый источник вакансий: поиск hh.ru, RSS-лента, Telegram-канал."""
+
+    __tablename__ = "sources"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16))  # hh | rss | telegram
+    title: Mapped[str] = mapped_column(String(256))
+    params: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Чужие вакансии по умолчанию идут только в подборки со ссылкой на оригинал
+    publish_to_channel: Mapped[bool] = mapped_column(Boolean, default=False)
+    interval_minutes: Mapped[int] = mapped_column(Integer, default=60)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    created_by: Mapped[int | None] = mapped_column(BigInteger)
+    last_run_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    last_ok_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    last_new: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text)
+
+
+class RawPost(Base):
+    """Пост или вакансия как пришли из источника, до разбора."""
+
+    __tablename__ = "raw_posts"
+    __table_args__ = (UniqueConstraint("source_id", "external_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), index=True)
+    external_id: Mapped[str] = mapped_column(String(256))
+    url: Mapped[str | None] = mapped_column(Text)
+    text: Mapped[str] = mapped_column(Text)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    posted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    collected_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # new → vacancy | digest | not_vacancy | error | skipped_old
+    status: Mapped[str] = mapped_column(String(16), default="new", index=True)
+    note: Mapped[str | None] = mapped_column(Text)
+    model: Mapped[str | None] = mapped_column(String(64))
+    input_tokens: Mapped[int | None] = mapped_column(Integer)
+    output_tokens: Mapped[int | None] = mapped_column(Integer)
+    cost_usd: Mapped[float | None] = mapped_column(Float)
+    normalized_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)
+
+
+class Vacancy(Base):
+    """Карточка вакансии, извлечённая из поста. Один пост-подборка даёт несколько карточек."""
+
+    __tablename__ = "vacancies"
+    __table_args__ = (UniqueConstraint("raw_post_id", "idx"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    raw_post_id: Mapped[int] = mapped_column(ForeignKey("raw_posts.id", ondelete="CASCADE"), index=True)
+    idx: Mapped[int] = mapped_column(Integer, default=0)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), index=True)
+    url: Mapped[str | None] = mapped_column(Text)
+    posted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    title: Mapped[str] = mapped_column(String(512))
+    category: Mapped[str] = mapped_column(String(32), index=True)
+    seniority: Mapped[str] = mapped_column(String(16))
+    company: Mapped[str | None] = mapped_column(String(256))
+    country: Mapped[str | None] = mapped_column(String(128))
+    city: Mapped[str | None] = mapped_column(String(128))
+    work_format: Mapped[str] = mapped_column(String(16))
+    geo_restrictions: Mapped[str | None] = mapped_column(Text)
+    employment_type: Mapped[str] = mapped_column(String(16))
+    salary_min: Mapped[int | None] = mapped_column(Integer)
+    salary_max: Mapped[int | None] = mapped_column(Integer)
+    salary_currency: Mapped[str | None] = mapped_column(String(8))
+    salary_period: Mapped[str] = mapped_column(String(16))
+    experience_years_min: Mapped[float | None] = mapped_column(Float)
+    skills: Mapped[list[str]] = mapped_column(JSON, default=list)
+    responsibilities: Mapped[str | None] = mapped_column(Text)
+    requirements: Mapped[str | None] = mapped_column(Text)
+    perks: Mapped[str | None] = mapped_column(Text)
+    emails: Mapped[list[str]] = mapped_column(JSON, default=list)
+    telegram_contacts: Mapped[list[str]] = mapped_column(JSON, default=list)
+    apply_urls: Mapped[list[str]] = mapped_column(JSON, default=list)
+    apply_method: Mapped[str] = mapped_column(String(16))
+    summary: Mapped[str] = mapped_column(Text)
+
+    # Дубль: id первой карточки той же вакансии. В подборки идут только карточки без него
+    duplicate_of: Mapped[int | None] = mapped_column(
+        ForeignKey("vacancies.id", ondelete="SET NULL"), index=True
+    )
+    dedup_checked: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
