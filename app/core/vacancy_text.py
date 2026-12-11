@@ -67,3 +67,43 @@ def short(v: Vacancy) -> str:
     if link:
         lines.append(f'<a href="{escape(link, quote=True)}">Открыть вакансию</a>')
     return "\n".join(lines)
+
+
+def _link(url: str, text: str) -> str:
+    return f'<a href="{escape(url, quote=True)}">{escape(text)}</a>'
+
+
+def full(v: Vacancy) -> str:
+    """Карточка для ленты соискателя."""
+    lines = [f"💼 <b>{escape(v.title)}</b>"]
+    if v.company:
+        lines.append(f"🏢 {escape(v.company)}")
+    place, salary = place_text(v), salary_text(v)
+    if place:
+        lines.append(f"📍 {escape(place)}")
+    if salary:
+        lines.append(f"💰 {escape(salary)}")
+    if v.requirements:
+        lines.append(f"\n<b>Требования:</b> {escape(v.requirements)}")
+    if v.responsibilities:
+        lines.append(f"<b>Задачи:</b> {escape(v.responsibilities)}")
+    if v.perks:
+        lines.append(f"<b>Условия:</b> {escape(v.perks)}")
+    if v.url:
+        lines.append("\n" + _link(v.url, "Оригинал вакансии"))
+    return "\n".join(lines)
+
+
+def how_to_apply(v: Vacancy) -> str:
+    """Куда писать: вакансии из внешних источников бот отправить сам не может."""
+    lines = []
+    for url in v.apply_urls or []:
+        lines.append("🔗 " + _link(url, url if len(url) < 50 else "Страница отклика"))
+    for email in v.emails or []:
+        lines.append(f"✉️ {escape(email)}")
+    for tg in v.telegram_contacts or []:
+        handle = tg.removeprefix("https://").removeprefix("t.me/").lstrip("@")
+        lines.append("💬 " + _link(f"https://t.me/{handle}", f"@{handle}"))
+    if not lines and v.url:
+        lines.append("🔗 " + _link(v.url, "Откликнуться на странице вакансии"))
+    return "\n".join(lines)

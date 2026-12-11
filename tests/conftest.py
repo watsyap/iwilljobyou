@@ -17,6 +17,8 @@ from app.core.security import hash_password
 from app.factory import build_dispatcher
 
 PASSWORD = "correct horse battery"
+# Личный пароль второго админа; первый входит по общему PASSWORD
+PASSWORD2 = "second admin secret"
 ADMIN = User(id=100, is_bot=False, first_name="Admin", username="boss")
 ADMIN2 = User(id=101, is_bot=False, first_name="Admin2")
 ALICE = User(id=200, is_bot=False, first_name="Alice", username="alice")
@@ -69,7 +71,7 @@ class Harness:
             from_user=user,
             chat_instance="test",
             data=data,
-            message=self._message(ADMIN, "карточка"),
+            message=self._message(user, "карточка"),
         )
         return await self._feed(kind, Update(update_id=next(self._ids), callback_query=query))
 
@@ -102,6 +104,7 @@ async def harness():
         employer_token=TOKENS[BotKind.EMPLOYER],
         admin_ids=frozenset({ADMIN.id, ADMIN2.id}),
         admin_password_hash=hash_password(PASSWORD),
+        admin_password_hashes={ADMIN2.id: hash_password(PASSWORD2)},
         trial_days=3,
         database_url="sqlite+aiosqlite://",
         tz=ZoneInfo("Europe/Moscow"),

@@ -1,28 +1,83 @@
+import logging
+import re
 from html import escape
+from pathlib import PurePath
 
 from aiogram import F, Router
-from aiogram.filters import Command, CommandStart
-from aiogram.types import KeyboardButton, Message, ReplyKeyboardMarkup
+from aiogram.filters import Command, CommandStart, StateFilter
+from aiogram.filters.callback_data import CallbackData
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import (
+    CallbackQuery,
+    Document,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    Message,
+    ReplyKeyboardMarkup,
+)
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin.views import send_admin_menu
 from app.core.config import Config
 from app.core.handlers import cmd_myid
-from app.core.models import BotKind, Seeker, utcnow
+from app.core.models import BotKind, CVFile, Seeker, Vacancy, utcnow
+from app.core.repo import seeker as repo
 from app.core.utils import display_name, fmt_date, fmt_dt
+from app.core.vacancy_text import full, how_to_apply
+
+log = logging.getLogger(__name__)
 
 BTN_PROFILE = "👤 Мой профиль"
 BTN_VACANCIES = "💼 Вакансии"
+BTN_CV = "📄 Моё CV"
+BTN_CONTACTS = "✉️ Контакты"
+BTN_APPLICATIONS = "📨 Мои отклики"
 BTN_ABOUT = "ℹ️ О боте"
+BTN_CANCEL = "❌ Отмена"
+
+CV_EXTENSIONS = {".pdf", ".doc", ".docx"}
+CV_MAX_BYTES = 20 * 1024 * 1024  # больше бот не сможет скачать из Telegram
+FEED_PAGE = 5
+APPS_PAGE = 10
+
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
+TG_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{4,31}$")
+
+
+class SeekerCb(CallbackData, prefix="sk"):
+    action: str
+    id: int = 0
+
+
+class CVUpload(StatesGroup):
+    waiting = State()
+    confirm = State()
+
+
+class Contacts(StatesGroup):
+    email = State()
+    telegram = State()
+
+
+def _btn(text: str, action: str, id: int = 0) -> InlineKeyboardButton:
+    return InlineKeyboardButton(text=text, callback_data=SeekerCb(action=action, id=id).pack())
+
+
+def _inline(*rows: list[InlineKeyboardButton]) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=list(rows))
 
 
 def user_menu() -> ReplyKeyboardMarkup:
+    rows = [[BTN_VACANCIES, BTN_APPLICATIONS], [BTN_CV, BTN_CONTACTS], [BTN_PROFILE, BTN_ABOUT]]
     return ReplyKeyboardMarkup(
-        keyboard=[
-            [KeyboardButton(text=BTN_PROFILE), KeyboardButton(text=BTN_VACANCIES)],
-            [KeyboardButton(text=BTN_ABOUT)],
-        ],
-        resize_keyboard=True,
+        keyboard=[[KeyboardButton(text=t) for t in row] for row in rows], resize_keyboard=True
     )
+
+
+def cancel_menu() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=BTN_CANCEL)]], resize_keyboard=True)
 
 
 async def show_home(message: Message, is_admin: bool) -> None:
@@ -31,41 +86,337 @@ async def show_home(message: Message, is_admin: bool) -> None:
         return
     await message.answer(
         f"Привет, {escape(message.from_user.first_name)}! 👋\n\n"
-        "Здесь будут предложения по работе. "
-        "Скоро появится анкета: заполнишь её, и мы будем присылать подходящие вакансии.",
+        "Здесь свежие вакансии из каналов и с сайтов.\n"
+        f"• {BTN_VACANCIES} — лента, откликайся прямо из неё\n"
+        f"• {BTN_CV} — загрузи резюме\n"
+        f"• {BTN_CONTACTS} — email и Telegram для работодателей",
         reply_markup=user_menu(),
     )
 
 
-async def cmd_start(message: Message, is_admin: bool) -> None:
+async def cmd_start(message: Message, state: FSMContext, is_admin: bool) -> None:
+    await state.clear()
     await show_home(message, is_admin)
 
 
-async def profile(message: Message, db_user: Seeker, config: Config) -> None:
-    if db_user.trial_until > utcnow():
-        trial = f"активен до {fmt_dt(db_user.trial_until, config.tz)}"
-    else:
-        trial = "закончился"
+async def cancel(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await message.answer("Отменил.", reply_markup=user_menu())
+
+
+# --- Профиль ---
+
+
+def _cv_label(cv: CVFile, config: Config) -> str:
+    return f"{escape(cv.file_name or 'файл')} от {fmt_date(cv.uploaded_at, config.tz)}"
+
+
+async def profile(
+    message: Message, state: FSMContext, session: AsyncSession, db_user: Seeker, config: Config
+) -> None:
+    await state.clear()
+    cv = await repo.current_cv(session, db_user.tg_id)
+    applied = await repo.applications_count(session, db_user.tg_id)
+    trial = (
+        f"активен до {fmt_dt(db_user.trial_until, config.tz)}"
+        if db_user.trial_until > utcnow()
+        else "закончился"
+    )
     await message.answer(
         "👤 <b>Мой профиль</b>\n\n"
         f"Имя: {display_name(db_user.full_name, db_user.username)}\n"
+        f"Email: {escape(db_user.email) if db_user.email else 'не указан'}\n"
+        f"Telegram для связи: {escape(db_user.contact_telegram) if db_user.contact_telegram else 'не указан'}\n"
+        f"CV: {_cv_label(cv, config) if cv else 'не загружено'}\n"
+        f"Откликов: {applied}\n"
         f"С нами с: {fmt_date(db_user.created_at, config.tz)}\n"
-        f"Пробный период ({config.trial_days} дн.): {trial}\n\n"
-        "Анкета соискателя появится скоро."
+        f"Пробный период ({config.trial_days} дн.): {trial}"
     )
 
 
-async def vacancies(message: Message) -> None:
-    await message.answer(
-        "💼 Пока вакансий нет.\n"
-        "Как только появится анкета, мы будем присылать предложения, которые тебе подходят."
+# --- CV ---
+
+
+async def ask_cv(message: Message, state: FSMContext) -> None:
+    await state.set_state(CVUpload.waiting)
+    await message.answer("📄 Пришли резюме файлом: PDF или DOCX, до 20 МБ.", reply_markup=cancel_menu())
+
+
+async def cv_menu(
+    message: Message, state: FSMContext, session: AsyncSession, db_user: Seeker, config: Config
+) -> None:
+    await state.clear()
+    cv = await repo.current_cv(session, db_user.tg_id)
+    if cv is None:
+        await ask_cv(message, state)
+        return
+    versions = await repo.cv_count(session, db_user.tg_id)
+    caption = f"📄 Твоё текущее CV: {_cv_label(cv, config)}"
+    if versions > 1:
+        caption += f"\nПредыдущих версий в истории: {versions - 1}"
+    await message.answer_document(
+        cv.file_id, caption=caption, reply_markup=_inline([_btn("🔄 Загрузить новое CV", "cv_new")])
     )
 
 
-async def about(message: Message) -> None:
+async def cv_new(callback: CallbackQuery, state: FSMContext) -> None:
+    await ask_cv(callback.message, state)
+    await callback.answer()
+
+
+def _cv_problem(doc: Document) -> str | None:
+    if PurePath(doc.file_name or "").suffix.lower() not in CV_EXTENSIONS:
+        return "Нужен файл PDF или DOCX."
+    if doc.file_size and doc.file_size > CV_MAX_BYTES:
+        return "Файл больше 20 МБ, такой бот не примет. Сожми PDF и пришли ещё раз."
+    return None
+
+
+async def _save_cv(session: AsyncSession, seeker_id: int, doc: dict) -> None:
+    await repo.save_cv(
+        session,
+        seeker_id,
+        file_id=doc["file_id"],
+        file_unique_id=doc["file_unique_id"],
+        file_name=doc.get("file_name"),
+        mime_type=doc.get("mime_type"),
+        file_size=doc.get("file_size"),
+    )
+    log.info("Соискатель %s загрузил CV %s", seeker_id, doc.get("file_name"))
+
+
+async def cv_received(message: Message, state: FSMContext, session: AsyncSession, db_user: Seeker) -> None:
+    problem = _cv_problem(message.document)
+    if problem:
+        await message.answer(problem)
+        return
+    await _save_cv(session, db_user.tg_id, message.document.model_dump())
+    await state.clear()
     await message.answer(
-        "ℹ️ <b>iwilljobyou</b> — бот с предложениями по работе.\n"
-        "Регистрируешься, заполняешь анкету и получаешь подходящие вакансии."
+        f"✅ CV сохранено. Посмотреть или заменить его можно в «{BTN_CV}».", reply_markup=user_menu()
+    )
+
+
+async def cv_not_a_file(message: Message) -> None:
+    await message.answer("Пришли резюме именно файлом (PDF или DOCX) или нажми «Отмена».")
+
+
+async def loose_document(message: Message, state: FSMContext) -> None:
+    """Файл прислали без нажатия кнопки — уточняем, что это CV."""
+    problem = _cv_problem(message.document)
+    if problem:
+        await message.answer(f"{problem} Если это резюме, загрузи его через «{BTN_CV}».")
+        return
+    await state.set_state(CVUpload.confirm)
+    await state.update_data(document=message.document.model_dump())
+    await message.answer(
+        "Сохранить этот файл как твоё CV?",
+        reply_markup=_inline([_btn("✅ Да, это CV", "cv_confirm"), _btn("Нет", "cv_reject")]),
+    )
+
+
+async def cv_confirm(
+    callback: CallbackQuery, state: FSMContext, session: AsyncSession, db_user: Seeker
+) -> None:
+    data = await state.get_data()
+    await state.clear()
+    if "document" not in data:
+        await callback.answer("Файл уже не найден, пришли его ещё раз", show_alert=True)
+        return
+    await _save_cv(session, db_user.tg_id, data["document"])
+    await callback.message.edit_text("✅ CV сохранено.")
+    await callback.answer()
+
+
+async def cv_reject(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    await callback.message.edit_text("Хорошо, файл не сохраняю.")
+    await callback.answer()
+
+
+# --- Контакты ---
+
+
+def _contacts_text(user: Seeker) -> str:
+    return (
+        "✉️ <b>Контакты для работодателей</b>\n\n"
+        f"Email: {escape(user.email) if user.email else 'не указан'}\n"
+        f"Telegram: {escape(user.contact_telegram) if user.contact_telegram else 'не указан'}"
+    )
+
+
+def _contacts_markup() -> InlineKeyboardMarkup:
+    return _inline([_btn("✉️ Указать email", "email"), _btn("💬 Указать Telegram", "telegram")])
+
+
+async def contacts_menu(message: Message, state: FSMContext, db_user: Seeker) -> None:
+    await state.clear()
+    await message.answer(_contacts_text(db_user), reply_markup=_contacts_markup())
+
+
+async def ask_email(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.set_state(Contacts.email)
+    await callback.message.answer("Пришли email, например name@mail.ru", reply_markup=cancel_menu())
+    await callback.answer()
+
+
+async def email_received(message: Message, state: FSMContext, db_user: Seeker) -> None:
+    email = message.text.strip()
+    if len(email) > 256 or not EMAIL_RE.match(email):
+        await message.answer("Это не похоже на email. Пример: name@mail.ru")
+        return
+    db_user.email = email
+    await state.clear()
+    await message.answer("✅ Email сохранён.", reply_markup=user_menu())
+    await message.answer(_contacts_text(db_user), reply_markup=_contacts_markup())
+
+
+async def ask_telegram(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.set_state(Contacts.telegram)
+    await callback.message.answer("Пришли Telegram для связи, например @username", reply_markup=cancel_menu())
+    if callback.from_user.username:
+        await callback.message.answer(
+            "Или используй ник этого аккаунта:",
+            reply_markup=_inline([_btn(f"Взять @{callback.from_user.username}", "tg_mine")]),
+        )
+    await callback.answer()
+
+
+def normalize_telegram(text: str) -> str | None:
+    handle = text.strip().removeprefix("https://").removeprefix("http://").removeprefix("t.me/").lstrip("@")
+    return f"@{handle}" if TG_RE.match(handle) else None
+
+
+async def _save_telegram(message: Message, state: FSMContext, db_user: Seeker, handle: str) -> None:
+    db_user.contact_telegram = handle
+    await state.clear()
+    await message.answer("✅ Telegram сохранён.", reply_markup=user_menu())
+    await message.answer(_contacts_text(db_user), reply_markup=_contacts_markup())
+
+
+async def telegram_received(message: Message, state: FSMContext, db_user: Seeker) -> None:
+    handle = normalize_telegram(message.text)
+    if not handle:
+        await message.answer("Ник в Telegram — от 5 символов: латиница, цифры и _. Пример: @ivan_petrov")
+        return
+    await _save_telegram(message, state, db_user, handle)
+
+
+async def telegram_mine(callback: CallbackQuery, state: FSMContext, db_user: Seeker) -> None:
+    handle = normalize_telegram(callback.from_user.username or "")
+    if not handle:
+        await callback.answer("У этого аккаунта нет ника в Telegram", show_alert=True)
+        return
+    await _save_telegram(callback.message, state, db_user, handle)
+    await callback.answer()
+
+
+# --- Лента и отклики ---
+
+
+async def send_feed(message: Message, session: AsyncSession, user: Seeker, offset: int) -> None:
+    items = await repo.feed(session, user.tg_id, offset, FEED_PAGE)
+    if not items:
+        text = "Пока новых вакансий нет, загляни позже." if offset == 0 else "Это все вакансии на сейчас."
+        await message.answer(text)
+        return
+    for v in items:
+        await message.answer(
+            full(v),
+            reply_markup=_inline([_btn("✅ Откликнуться", "apply", v.id)]),
+            disable_web_page_preview=True,
+        )
+    if len(items) == FEED_PAGE:
+        await message.answer(
+            "Ещё вакансии?", reply_markup=_inline([_btn("Показать ещё", "feed", offset + FEED_PAGE)])
+        )
+
+
+async def vacancies(message: Message, state: FSMContext, session: AsyncSession, db_user: Seeker) -> None:
+    await state.clear()
+    await send_feed(message, session, db_user, 0)
+
+
+async def feed_more(
+    callback: CallbackQuery, callback_data: SeekerCb, session: AsyncSession, db_user: Seeker
+) -> None:
+    await callback.message.edit_reply_markup(reply_markup=None)
+    await send_feed(callback.message, session, db_user, callback_data.id)
+    await callback.answer()
+
+
+async def apply(
+    callback: CallbackQuery, callback_data: SeekerCb, session: AsyncSession, db_user: Seeker
+) -> None:
+    vacancy = await session.get(Vacancy, callback_data.id)
+    if vacancy is None:
+        await callback.answer("Эта вакансия уже недоступна", show_alert=True)
+        return
+    application = await repo.apply(session, db_user.tg_id, vacancy)
+    if application is None:
+        await callback.answer("Ты уже откликался на эту вакансию", show_alert=True)
+        return
+    log.info("Соискатель %s откликнулся на вакансию %s", db_user.tg_id, vacancy.id)
+    await callback.message.edit_reply_markup(reply_markup=_inline([_btn("✓ Отклик сохранён", "noop")]))
+    text = f"✅ Отклик на «{escape(vacancy.title)}» сохранён в «{BTN_APPLICATIONS}»."
+    contacts = how_to_apply(vacancy)
+    if contacts:
+        text += f"\n\nЭта вакансия из внешнего источника, поэтому напиши работодателю напрямую:\n{contacts}"
+    if application.cv_file_id is None:
+        text += f"\n\n💡 Загрузи резюме в «{BTN_CV}», чтобы оно было под рукой."
+    await callback.message.answer(text, disable_web_page_preview=True)
+    await callback.answer()
+
+
+async def noop(callback: CallbackQuery) -> None:
+    await callback.answer()
+
+
+async def send_applications(
+    message: Message, session: AsyncSession, user: Seeker, config: Config, offset: int
+) -> None:
+    total = await repo.applications_count(session, user.tg_id)
+    if total == 0:
+        await message.answer(
+            f"📨 Откликов пока нет. Открой «{BTN_VACANCIES}» и нажми «Откликнуться» под вакансией."
+        )
+        return
+    items = await repo.applications(session, user.tg_id, offset, APPS_PAGE)
+    lines = [f"📨 <b>Мои отклики</b> ({total})\n"] if offset == 0 else []
+    for i, a in enumerate(items, start=offset + 1):
+        title = escape(a.title) + (f" — {escape(a.company)}" if a.company else "")
+        if a.url:
+            title = f'<a href="{escape(a.url, quote=True)}">{title}</a>'
+        lines.append(f"{i}. {fmt_date(a.created_at, config.tz)} · {title}")
+    markup = None
+    if offset + APPS_PAGE < total:
+        markup = _inline([_btn("Показать ещё", "apps", offset + APPS_PAGE)])
+    await message.answer("\n".join(lines), reply_markup=markup, disable_web_page_preview=True)
+
+
+async def applications(
+    message: Message, state: FSMContext, session: AsyncSession, db_user: Seeker, config: Config
+) -> None:
+    await state.clear()
+    await send_applications(message, session, db_user, config, 0)
+
+
+async def applications_more(
+    callback: CallbackQuery, callback_data: SeekerCb, session: AsyncSession, db_user: Seeker, config: Config
+) -> None:
+    await callback.message.edit_reply_markup(reply_markup=None)
+    await send_applications(callback.message, session, db_user, config, callback_data.id)
+    await callback.answer()
+
+
+# --- Прочее ---
+
+
+async def about(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await message.answer(
+        "ℹ️ <b>iwilljobyou</b> собирает вакансии из Telegram-каналов и с сайтов.\n"
+        "Смотри ленту, откликайся и следи за откликами в одном месте."
     )
 
 
@@ -75,11 +426,37 @@ async def fallback(message: Message, is_admin: bool) -> None:
 
 def make_router() -> Router:
     router = Router(name="seeker")
-    router.message(CommandStart())(cmd_start)
-    router.message(Command("myid"))(cmd_myid)
-    router.message(F.text == BTN_PROFILE)(profile)
-    router.message(F.text == BTN_VACANCIES)(vacancies)
-    router.message(F.text == BTN_ABOUT)(about)
+    m, cb = router.message, router.callback_query
+
+    m(CommandStart())(cmd_start)
+    m(Command("myid"))(cmd_myid)
+    m(StateFilter(CVUpload, Contacts), F.text == BTN_CANCEL)(cancel)
+
+    # Кнопки меню работают из любого состояния и сбрасывают его
+    m(F.text == BTN_PROFILE)(profile)
+    m(F.text == BTN_VACANCIES)(vacancies)
+    m(F.text == BTN_CV)(cv_menu)
+    m(F.text == BTN_CONTACTS)(contacts_menu)
+    m(F.text == BTN_APPLICATIONS)(applications)
+    m(F.text == BTN_ABOUT)(about)
+
+    m(CVUpload.waiting, F.document)(cv_received)
+    m(CVUpload.waiting)(cv_not_a_file)
+    m(Contacts.email, F.text)(email_received)
+    m(Contacts.telegram, F.text)(telegram_received)
+    m(StateFilter(None), F.document)(loose_document)
+
+    cb(SeekerCb.filter(F.action == "cv_new"))(cv_new)
+    cb(CVUpload.confirm, SeekerCb.filter(F.action == "cv_confirm"))(cv_confirm)
+    cb(SeekerCb.filter(F.action == "cv_reject"))(cv_reject)
+    cb(SeekerCb.filter(F.action == "email"))(ask_email)
+    cb(SeekerCb.filter(F.action == "telegram"))(ask_telegram)
+    cb(SeekerCb.filter(F.action == "tg_mine"))(telegram_mine)
+    cb(SeekerCb.filter(F.action == "feed"))(feed_more)
+    cb(SeekerCb.filter(F.action == "apply"))(apply)
+    cb(SeekerCb.filter(F.action == "apps"))(applications_more)
+    cb(SeekerCb.filter(F.action == "noop"))(noop)
+
     # Последним: ловит любое сообщение
-    router.message()(fallback)
+    m()(fallback)
     return router

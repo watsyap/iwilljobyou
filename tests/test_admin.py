@@ -3,7 +3,7 @@ from aiogram.methods import DeleteMessage
 from app.admin import keyboards as kb
 from app.core.models import BotKind, Seeker
 from app.core.security import hash_password, verify_password
-from tests.conftest import ADMIN, ALICE, BOB, PASSWORD, joined, reply_buttons
+from tests.conftest import ADMIN, ADMIN2, ALICE, BOB, PASSWORD, PASSWORD2, joined, reply_buttons
 
 
 def test_password_hash_roundtrip():
@@ -133,3 +133,15 @@ async def test_user_search_by_username(harness):
     assert f"<code>{ALICE.id}</code>" in joined(sent)
     sent = await harness.say(ADMIN, "@nobody")
     assert "Не нашёл" in joined(sent)
+
+
+async def test_personal_passwords(harness):
+    await harness.say(ADMIN2, "/admin")
+    sent = await harness.say(ADMIN2, PASSWORD)
+    assert "Неверный пароль" in joined(sent), "общий пароль не подходит, если есть личный"
+    sent = await harness.say(ADMIN2, PASSWORD2)
+    assert "Вход выполнен" in joined(sent)
+
+    await harness.say(ADMIN, "/admin")
+    sent = await harness.say(ADMIN, PASSWORD2)
+    assert "Неверный пароль" in joined(sent), "чужой личный пароль не подходит"

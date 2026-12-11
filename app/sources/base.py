@@ -32,6 +32,10 @@ class Adapter:
     kind = ""
     name = ""
 
+    def not_ready_reason(self) -> str | None:
+        """Почему источник пока не может собирать (например, нет токена). None — всё готово."""
+        return None
+
     def clean_params(self, params: dict[str, Any]) -> dict[str, Any]:
         """Проверяет и нормализует параметры; при ошибке — SourceError."""
         return params

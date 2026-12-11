@@ -1,5 +1,5 @@
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 DEFAULT_DATABASE_URL = "sqlite+aiosqlite:///data/bot.db"
+PERSONAL_HASH_PREFIX = "ADMIN_PASSWORD_HASH_"
 
 
 def _split(value: str) -> list[str]:
@@ -29,6 +30,20 @@ class Config:
     admin_session_hours: int = 12
     max_login_attempts: int = 5
     lockout_minutes: int = 15
+    # Личные пароли: ADMIN_PASSWORD_HASH_<ID>. У кого личного нет — общий ADMIN_PASSWORD_HASH
+    admin_password_hashes: dict[int, str] = field(default_factory=dict)
+
+    def password_hash_for(self, user_id: int) -> str | None:
+        return self.admin_password_hashes.get(user_id) or self.admin_password_hash
+
+
+def _personal_hashes() -> dict[int, str]:
+    hashes = {}
+    for key, value in os.environ.items():
+        suffix = key.removeprefix(PERSONAL_HASH_PREFIX)
+        if key.startswith(PERSONAL_HASH_PREFIX) and suffix.isdigit() and value:
+            hashes[int(suffix)] = value
+    return hashes
 
 
 def load_config() -> Config:
@@ -49,4 +64,5 @@ def load_config() -> Config:
         trial_days=int(os.getenv("TRIAL_DAYS", "3")),
         database_url=database_url(),
         tz=ZoneInfo(os.getenv("TIMEZONE", "Europe/Moscow")),
+        admin_password_hashes=_personal_hashes(),
     )

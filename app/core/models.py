@@ -66,6 +66,9 @@ class Seeker(UserMixin, Base):
     __tablename__ = "seekers"
 
     trial_until: Mapped[datetime] = mapped_column(UTCDateTime)
+    email: Mapped[str | None] = mapped_column(String(256))
+    # Контакт для работодателей; может отличаться от ника, с которого человек пишет боту
+    contact_telegram: Mapped[str | None] = mapped_column(String(64))
 
 
 class Employer(UserMixin, Base):
@@ -202,3 +205,36 @@ class Vacancy(Base):
         ForeignKey("vacancies.id", ondelete="SET NULL"), index=True
     )
     dedup_checked: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+
+
+class CVFile(Base):
+    """Загруженное CV. Файл лежит в Telegram (file_id), старые версии остаются в истории."""
+
+    __tablename__ = "cv_files"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    seeker_id: Mapped[int] = mapped_column(ForeignKey("seekers.tg_id", ondelete="CASCADE"), index=True)
+    file_id: Mapped[str] = mapped_column(String(256))
+    file_unique_id: Mapped[str] = mapped_column(String(128))
+    file_name: Mapped[str | None] = mapped_column(String(256))
+    mime_type: Mapped[str | None] = mapped_column(String(128))
+    file_size: Mapped[int | None] = mapped_column(Integer)
+    uploaded_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    is_current: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+
+
+class Application(Base):
+    """Отклик соискателя. Название и ссылка копируются: вакансия может исчезнуть вместе с источником."""
+
+    __tablename__ = "applications"
+    __table_args__ = (UniqueConstraint("seeker_id", "vacancy_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    seeker_id: Mapped[int] = mapped_column(ForeignKey("seekers.tg_id", ondelete="CASCADE"), index=True)
+    vacancy_id: Mapped[int | None] = mapped_column(ForeignKey("vacancies.id", ondelete="SET NULL"), index=True)
+    title: Mapped[str] = mapped_column(String(512))
+    company: Mapped[str | None] = mapped_column(String(256))
+    url: Mapped[str | None] = mapped_column(Text)
+    cv_file_id: Mapped[int | None] = mapped_column(ForeignKey("cv_files.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(String(16), default="applied")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)

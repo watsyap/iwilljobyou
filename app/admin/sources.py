@@ -41,6 +41,8 @@ class AddSource(StatesGroup):
     hh_text = State()
     hh_area = State()
     rss_url = State()
+    tg_channel = State()
+    threads_user = State()
     confirm = State()
 
 
@@ -176,6 +178,7 @@ def make_sources_router(kind: BotKind) -> Router:
                     [_btn("🔎 Поиск на hh.ru", "add_kind", arg="hh")],
                     [_btn("📰 RSS-лента сайта", "add_kind", arg="rss")],
                     [_btn("✈️ Telegram-канал", "add_kind", arg="telegram")],
+                    [_btn("🧵 Аккаунт Threads", "add_kind", arg="threads")],
                     [_btn("« Назад", "list")],
                 ]
             ),
@@ -184,18 +187,21 @@ def make_sources_router(kind: BotKind) -> Router:
 
     @router.callback_query(Src.filter(F.action == "add_kind"))
     async def add_kind(callback: CallbackQuery, callback_data: Src, state: FSMContext) -> None:
-        if callback_data.arg == "telegram":
-            await callback.answer(
-                "Для Telegram-каналов нужен отдельный служебный аккаунт. Подключим, как только он появится.",
-                show_alert=True,
-            )
-            return
-        if callback_data.arg == "hh":
-            await state.set_state(AddSource.hh_text)
-            prompt = "🔎 Пришли поисковый запрос, например «бухгалтер» или «Python developer».\nИщу в названиях вакансий."
-        else:
-            await state.set_state(AddSource.rss_url)
-            prompt = "📰 Пришли ссылку на RSS-ленту, например https://career.habr.com/vacancies/rss"
+        state_and_prompt = {
+            "hh": (
+                AddSource.hh_text,
+                "🔎 Пришли поисковый запрос, например «бухгалтер» или «Python developer».\nИщу в названиях вакансий.",
+            ),
+            "rss": (AddSource.rss_url, "📰 Пришли ссылку на RSS-ленту, например https://career.habr.com/vacancies/rss"),
+            "telegram": (
+                AddSource.tg_channel,
+                "✈️ Пришли публичный канал: @username или ссылку t.me/username.\n"
+                "Читаю через веб-превью t.me/s/, поэтому закрытые каналы пока не подойдут.",
+            ),
+            "threads": (AddSource.threads_user, "🧵 Пришли аккаунт Threads: @username или ссылку threads.net/@username"),
+        }
+        new_state, prompt = state_and_prompt[callback_data.arg]
+        await state.set_state(new_state)
         await callback.message.answer(prompt, reply_markup=kb.cancel_menu())
         await callback.answer()
 
@@ -219,13 +225,19 @@ def make_sources_router(kind: BotKind) -> Router:
         adapter = get_adapter(kind)
         try:
             params = adapter.clean_params(params)
-            items = await adapter.fetch(params, limit=PREVIEW_LIMIT)
+            reason = adapter.not_ready_reason()
+            items = [] if reason else await adapter.fetch(params, limit=PREVIEW_LIMIT)
         except SourceError as e:
             await message.answer(f"⚠️ {escape(str(e))}\nПопробуй ещё раз или нажми «Отмена».")
             return
         await state.update_data(kind=kind, params=params)
         await state.set_state(AddSource.confirm)
-        if items:
+        if reason:
+            text = (
+                f"⚠️ {escape(reason)}.\n\nИсточник можно подключить уже сейчас: сбор начнётся, "
+                "когда всё будет настроено, а до тех пор ошибка видна в карточке источника. Подключаем?"
+            )
+        elif items:
             examples = "\n".join(f"• {escape(item.title)}" for item in items)
             text = f"Проверил источник, вот что там сейчас:\n{examples}\n\nПодключаем?"
         else:
@@ -253,6 +265,14 @@ def make_sources_router(kind: BotKind) -> Router:
     @router.message(AddSource.rss_url, F.text)
     async def add_rss_url(message: Message, state: FSMContext) -> None:
         await preview(message, state, "rss", {"url": message.text.strip()})
+
+    @router.message(AddSource.tg_channel, F.text)
+    async def add_tg_channel(message: Message, state: FSMContext) -> None:
+        await preview(message, state, "telegram", {"channel": message.text})
+
+    @router.message(AddSource.threads_user, F.text)
+    async def add_threads_user(message: Message, state: FSMContext) -> None:
+        await preview(message, state, "threads", {"username": message.text})
 
     @router.callback_query(AddSource.confirm, Src.filter(F.action == "save"))
     async def add_save(

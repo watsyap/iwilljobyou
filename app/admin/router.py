@@ -62,7 +62,7 @@ def make_admin_router(kind: BotKind, show_home: HomeFn) -> Router:
         if is_admin:
             await send_admin_menu(message, kind)
             return
-        if not config.admin_password_hash:
+        if not config.password_hash_for(message.from_user.id):
             await message.answer(
                 "Пароль админа не настроен. Задай его в терминале:\n"
                 "<code>.venv/bin/python -m app.tools.set_admin_password</code>"
@@ -95,7 +95,7 @@ def make_admin_router(kind: BotKind, show_home: HomeFn) -> Router:
             log.warning("Не удалось удалить сообщение с паролем от %s", message.from_user.id)
 
         user_id = message.from_user.id
-        if verify_password(message.text, config.admin_password_hash):
+        if verify_password(message.text, config.password_hash_for(user_id) or ""):
             await admin_sessions.start(session, user_id, kind, config.admin_session_hours)
             await state.clear()
             log.info("Вход в админку %s: %s", kind.value, user_id)

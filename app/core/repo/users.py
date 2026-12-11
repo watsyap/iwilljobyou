@@ -1,11 +1,11 @@
 from datetime import timedelta
 
 from aiogram.types import User as TgUser
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.models import Seeker, UserModel, utcnow
+from app.core.models import Application, CVFile, Seeker, UserModel, utcnow
 
 
 async def touch(session: AsyncSession, model: UserModel, tg_user: TgUser, trial_days: int):
@@ -64,13 +64,18 @@ async def set_blocked(session: AsyncSession, model: UserModel, tg_id: int, admin
 
 
 async def wipe(session: AsyncSession, model: UserModel, tg_id: int):
-    """Стирает личные данные. Блокировка и дата пробного периода сохраняются."""
+    """Стирает личные данные, CV и отклики. Блокировка и дата пробного периода сохраняются."""
     user = await session.get(model, tg_id)
     if user is None:
         return None
     user.username = None
     user.full_name = None
     user.deleted_at = utcnow()
+    if isinstance(user, Seeker):
+        user.email = None
+        user.contact_telegram = None
+        await session.execute(delete(CVFile).where(CVFile.seeker_id == tg_id))
+        await session.execute(delete(Application).where(Application.seeker_id == tg_id))
     return user
 
 

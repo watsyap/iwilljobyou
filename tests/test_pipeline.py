@@ -8,7 +8,7 @@ from app.core.models import RawPost, Source, Task, Vacancy, utcnow
 from app.core.repo import sources as sources_repo
 from app.pipeline import collect, dedup, normalize
 from app.pipeline.schema import PostAnalysis, VacancyCard
-from app.sources.base import Item
+from app.sources.base import Adapter, Item
 from app.sources.hh import parse_items
 from app.sources.registry import ADAPTERS
 from app.sources.rss import parse_feed
@@ -63,7 +63,7 @@ def test_hh_never_requests_a_new_token():
     assert "api.hh.ru/token" not in inspect.getsource(hh)
 
 
-class FakeAdapter:
+class FakeAdapter(Adapter):
     kind = "rss"
     name = "RSS"
 
