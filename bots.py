@@ -1,60 +1,49 @@
-"""Оба бота: соискателей и работодателей. Запуск: .venv/bin/python bots.py"""
+"""Оба бота в режиме опроса — для локальной разработки. На Vercel работает app.py (webhook).
+
+Запуск: .venv/bin/python bots.py
+"""
 
 import asyncio
 import logging
 import signal
+import sys
 
 from aiogram import Bot, Dispatcher
-from aiogram.client.default import DefaultBotProperties
-from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramAPIError
-from aiogram.types import BotCommand, BotCommandScopeChat, BotCommandScopeDefault
 from alembic import command
 from alembic.config import Config as AlembicConfig
 
-from app.core.config import Config, load_config
+from app.core.config import load_config
 from app.core.db import make_engine, make_sessionmaker
-from app.core.models import BotKind
-from app.factory import build_dispatcher
+from app.factory import bot_tokens, build_dispatcher, make_bot, set_commands
 
 log = logging.getLogger("bots")
-
-USER_COMMANDS = [
-    BotCommand(command="start", description="Главное меню"),
-    BotCommand(command="myid", description="Мой Telegram ID"),
-]
-ADMIN_COMMANDS = USER_COMMANDS + [
-    BotCommand(command="admin", description="Войти в админку"),
-    BotCommand(command="exit", description="Выйти из админки"),
-]
 
 
 def run_migrations() -> None:
     command.upgrade(AlembicConfig("alembic.ini"), "head")
 
 
-async def set_commands(bot: Bot, config: Config) -> None:
-    await bot.set_my_commands(USER_COMMANDS, scope=BotCommandScopeDefault())
-    for admin_id in config.admin_ids:
-        try:
-            await bot.set_my_commands(ADMIN_COMMANDS, scope=BotCommandScopeChat(chat_id=admin_id))
-        except TelegramAPIError:
-            # Админ ещё не открывал этот бот — команды появятся после следующего запуска
-            pass
-
-
-async def main() -> None:
+async def main(take_over: bool = False) -> None:
     config = load_config()
     engine = make_engine(config.database_url)
     sessionmaker = make_sessionmaker(engine)
 
-    tokens = {BotKind.SEEKER: config.seeker_token, BotKind.EMPLOYER: config.employer_token}
     pairs: list[tuple[Bot, Dispatcher]] = []
+    tokens = bot_tokens(config)
+    if not config.employer_token:
+        log.warning("Токен для employer не задан — этот бот не запущен")
     for kind, token in tokens.items():
-        if not token:
-            log.warning("Токен для %s не задан — этот бот не запущен", kind.value)
-            continue
-        bot = Bot(token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+        bot = make_bot(token)
+        webhook = (await bot.get_webhook_info()).url
+        if webhook and not take_over:
+            # Опрос и webhook несовместимы: снять webhook — значит выключить бота на Vercel
+            await bot.session.close()
+            raise SystemExit(
+                f"Бот {kind.value} уже работает через webhook ({webhook}).\n"
+                "Чтобы забрать его на этот компьютер (бот на Vercel перестанет отвечать), "
+                "запусти: .venv/bin/python bots.py --take-over"
+            )
+        await bot.delete_webhook()
         await set_commands(bot, config)
         pairs.append((bot, build_dispatcher(kind, sessionmaker, config)))
 
@@ -87,4 +76,4 @@ if __name__ == "__main__":
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", force=True
     )
-    asyncio.run(main())
+    asyncio.run(main(take_over="--take-over" in sys.argv))

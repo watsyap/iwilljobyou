@@ -1,7 +1,6 @@
-import asyncio
 import logging
 
-from aiogram import Bot, F, Router
+from aiogram import F, Router
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, StateFilter
 from aiogram.fsm.context import FSMContext
@@ -16,7 +15,7 @@ from app.core.config import Config
 from app.core.handlers import HomeFn
 from app.core.middlewares import AdminCandidate, IsAdmin
 from app.core.models import BotKind, UserModel
-from app.core.repo import admin_sessions, kv, users
+from app.core.repo import admin_sessions, kv, tasks, users
 from app.core.security import verify_password
 from app.core.utils import display_name, fmt_dt
 
@@ -273,31 +272,25 @@ def make_admin_router(kind: BotKind, show_home: HomeFn) -> Router:
 
     @panel.callback_query(Broadcast.confirm, F.data == kb.CB_BROADCAST_SEND)
     async def broadcast_send(
-        callback: CallbackQuery,
-        state: FSMContext,
-        session: AsyncSession,
-        user_model: UserModel,
-        bot: Bot,
+        callback: CallbackQuery, state: FSMContext, session: AsyncSession, config: Config
     ) -> None:
         data = await state.get_data()
         await state.clear()
-        await callback.message.edit_text("⏳ Отправляю…")
-        await callback.answer()
-
-        sent = failed = 0
-        for user_id in await users.broadcast_ids(session, user_model):
-            try:
-                await bot.copy_message(user_id, data["chat_id"], data["message_id"])
-                sent += 1
-            except TelegramAPIError as e:
-                failed += 1
-                log.info("Рассылка: не доставлено %s: %s", user_id, e)
-            # Лимит Telegram — около 30 сообщений в секунду
-            await asyncio.sleep(0.05)
-
-        await callback.message.edit_text(
-            f"✅ Рассылка завершена.\nДоставлено: {sent}\nНе доставлено: {failed}"
+        # Отправка идёт фоновой задачей порциями: на Vercel обработчик сообщения живёт недолго
+        await tasks.enqueue(
+            session,
+            tasks.BROADCAST,
+            {
+                "bot_kind": kind.value,
+                "chat_id": data["chat_id"],
+                "message_id": data["message_id"],
+                "admin_id": callback.from_user.id,
+            },
         )
+        log.info("Админ %s запустил рассылку в %s", callback.from_user.id, kind.value)
+        wait = f"в течение ~{config.tick_interval_minutes} мин" if config.tick_interval_minutes else "через несколько секунд"
+        await callback.message.edit_text(f"⏳ Рассылка поставлена в очередь, начнётся {wait}. Итог пришлю сюда.")
         await send_admin_menu(callback.message, kind)
+        await callback.answer()
 
     return router

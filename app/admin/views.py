@@ -49,6 +49,8 @@ def worker_status(last_seen: datetime | None, config: Config) -> str:
     if last_seen is None:
         return "⚪️ ещё не запускался"
     age = (utcnow() - last_seen).total_seconds()
-    if age < 30:
+    # Локальный worker отмечается каждые 5 с, тик на Vercel — раз в tick_interval_minutes
+    allowed = 2 * config.tick_interval_minutes * 60 if config.tick_interval_minutes else 30
+    if age < allowed:
         return "🟢 работает"
     return f"🔴 не отвечает (последний сигнал {fmt_dt(last_seen, config.tz)})"

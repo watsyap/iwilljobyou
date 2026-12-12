@@ -50,6 +50,11 @@ def _btn(text: str, action: str, id: int = 0, arg: str = "") -> InlineKeyboardBu
     return InlineKeyboardButton(text=text, callback_data=Src(action=action, id=id, arg=arg).pack())
 
 
+def _when(config: Config) -> str:
+    """Когда фоновая задача начнёт выполняться: на Vercel — на ближайшем тике."""
+    return f", начнётся в течение ~{config.tick_interval_minutes} мин" if config.tick_interval_minutes else ""
+
+
 def _interval_text(minutes: int) -> str:
     return f"{minutes} мин" if minutes < 60 else f"{minutes // 60} ч"
 
@@ -139,7 +144,7 @@ def make_sources_router(kind: BotKind) -> Router:
             s.publish_to_channel = not s.publish_to_channel
         elif callback_data.action == "run":
             queued = await ensure_task(session, COLLECT, {"source_id": s.id})
-            notice = "Сбор поставлен в очередь" if queued else "Сбор уже в очереди"
+            notice = ("Сбор поставлен в очередь" if queued else "Сбор уже в очереди") + _when(config)
         if callback_data.action != "open":
             log.info("Админ %s: источник %s → %s", callback.from_user.id, s.id, callback_data.action)
         await callback.message.edit_text(await card_text(session, s, config), reply_markup=card_markup(s))
@@ -285,7 +290,7 @@ def make_sources_router(kind: BotKind) -> Router:
         s = await sources_repo.create(session, data["kind"], title, data["params"], callback.from_user.id)
         await ensure_task(session, COLLECT, {"source_id": s.id})
         log.info("Админ %s подключил источник %s (%s)", callback.from_user.id, s.id, title)
-        await callback.message.edit_text("✅ Источник подключён, первый сбор уже в очереди.")
+        await callback.message.edit_text(f"✅ Источник подключён, первый сбор в очереди{_when(config)}.")
         await callback.message.answer(await card_text(session, s, config), reply_markup=card_markup(s))
         await send_admin_menu(callback.message, kind)
         await callback.answer()

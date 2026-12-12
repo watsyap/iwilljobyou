@@ -1,6 +1,7 @@
 """Боты без Telegram: апдейты подаются в Dispatcher напрямую, запросы бота перехватываются."""
 
 import itertools
+import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -92,12 +93,19 @@ def reply_buttons(methods) -> list[str]:
     return []
 
 
+def _test_engine():
+    """По умолчанию SQLite в памяти. TEST_DATABASE_URL=postgresql://… — те же тесты на Postgres."""
+    url = os.getenv("TEST_DATABASE_URL")
+    if url:
+        return make_engine(url, serverless=True)
+    return make_engine("sqlite+aiosqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+
+
 @pytest.fixture
 async def harness():
-    engine = make_engine(
-        "sqlite+aiosqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
+    engine = _test_engine()
     async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
     config = Config(
         seeker_token=TOKENS[BotKind.SEEKER],

@@ -97,8 +97,12 @@ async def stats(session: AsyncSession, model: UserModel) -> dict[str, int]:
     return result
 
 
-async def broadcast_ids(session: AsyncSession, model: UserModel) -> list[int]:
+async def broadcast_batch(session: AsyncSession, model: UserModel, after_id: int, limit: int) -> list[int]:
+    """Получатели рассылки по порядку ID — так рассылку можно продолжить с места остановки."""
     result = await session.scalars(
-        select(model.tg_id).where(model.deleted_at.is_(None), model.blocked_at.is_(None))
+        select(model.tg_id)
+        .where(model.deleted_at.is_(None), model.blocked_at.is_(None), model.tg_id > after_id)
+        .order_by(model.tg_id)
+        .limit(limit)
     )
     return list(result)

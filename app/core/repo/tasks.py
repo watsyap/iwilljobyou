@@ -1,9 +1,13 @@
+from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models import Task, utcnow
+
+# Рассылка: ставит админка, выполняет worker/тик порциями
+BROADCAST = "broadcast"
 
 
 async def enqueue(session: AsyncSession, kind: str, payload: dict[str, Any] | None = None) -> Task:
@@ -37,3 +41,18 @@ async def finish(session: AsyncSession, task_id: int, error: str | None = None) 
         .where(Task.id == task_id)
         .values(status="failed" if error else "done", error=error, finished_at=utcnow())
     )
+
+
+async def requeue_stale(session: AsyncSession, older_than: timedelta, max_attempts: int = 3) -> int:
+    """Задачи, оборванные на середине (лимит времени функции, падение процесса), возвращает в очередь."""
+    cutoff = utcnow() - older_than
+    stale = Task.status == "running", Task.started_at < cutoff
+    retried = await session.execute(
+        update(Task).where(*stale, Task.attempts < max_attempts).values(status="pending")
+    )
+    await session.execute(
+        update(Task)
+        .where(*stale, Task.attempts >= max_attempts)
+        .values(status="failed", error="прервана несколько раз подряд", finished_at=utcnow())
+    )
+    return retried.rowcount

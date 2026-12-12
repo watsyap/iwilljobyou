@@ -24,7 +24,7 @@
 
 ```
 python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -r requirements.txt -r requirements-dev.txt
 cp .env.example .env
 .venv/bin/python -m app.tools.set_admin_password --for <твой Telegram ID>
 .venv/bin/python bots.py
@@ -82,11 +82,49 @@ Telegram-каналы читаются через публичное веб-пр
 hh.ru: используется только `HH_APP_TOKEN`. Токен общий с job-agent, а hh отзывает старый токен при выдаче
 нового, поэтому код никогда не запрашивает новый токен.
 
+## Деплой на Vercel
+
+На Vercel работает `asgi.py`: Telegram присылает сообщения на webhook, фоновые задачи запускает
+расписание Vercel (`vercel.json` → `POST /tasks/tick` каждые 15 минут). База — Postgres (Neon),
+состояния диалогов тоже хранятся в базе (`fsm_states`). Локальные `bots.py` и `worker.py` остаются
+для разработки.
+
+| Путь | Кто вызывает | Защита |
+|---|---|---|
+| `POST /tg/seeker`, `/tg/employer` | Telegram | заголовок `X-Telegram-Bot-Api-Secret-Token` = `WEBHOOK_SECRET` |
+| `POST /tasks/tick` | расписание Vercel | `Authorization: Bearer CRON_SECRET` |
+| `GET /health` | для проверки | — |
+
+Переменные проекта Vercel: всё из `.env` (токены ботов, `ADMIN_IDS`, хеши паролей, ключи Claude и hh,
+`WEBHOOK_SECRET`, `CRON_SECRET`) плюс `DATABASE_URL` (ставит интеграция Neon) и `TICK_INTERVAL_MINUTES=15`.
+
+Первый запуск:
+1. Миграции на Neon: `DATABASE_URL='<адрес Neon>' .venv/bin/alembic upgrade head`.
+2. Перенос данных с мака: `.venv/bin/alembic upgrade head` (локальная база), затем
+   `TARGET_DATABASE_URL='<адрес Neon>' .venv/bin/python -m app.tools.sqlite_to_postgres`.
+3. Остановить `bots.py` и `worker.py` на маке.
+4. `.venv/bin/python -m app.tools.set_webhook https://<проект>.vercel.app` — webhook и команды ботов.
+5. Проверка: `.venv/bin/python -m app.tools.set_webhook --info`.
+
+Обновления: push в `main` → Vercel деплоит сам. Если в коммите есть новая миграция — сначала
+`DATABASE_URL='<адрес Neon>' .venv/bin/alembic upgrade head`.
+
+Пока webhook включён, `bots.py` на маке не запустится: он увидит webhook и остановится, чтобы не выключить
+бот на Vercel. Забрать бота на мак: `bots.py --take-over` (или `set_webhook --delete`).
+
+На тарифе Hobby расписание срабатывает раз в 15 минут, поэтому «Собрать сейчас», первый сбор нового
+источника и рассылка начинаются в течение ~15 минут. Hobby — только для некоммерческого использования:
+перед приёмом оплат перейти на Pro.
+
+Тесты на Postgres: `TEST_DATABASE_URL=postgresql://… .venv/bin/python -m pytest`.
+
 ## Структура
 
 ```
-bots.py                    оба бота
-worker.py                  фоновые задачи (очередь в таблице tasks)
+asgi.py                    вход для Vercel: webhook и /tasks/tick
+bots.py                    оба бота в режиме опроса (локально)
+worker.py                  фоновые задачи локально (очередь в таблице tasks)
+app/jobs/                  фоновые задачи: общий код для worker.py и /tasks/tick
 app/core/                  настройки, база, модели, middleware, пароли
 app/core/repo/             запросы к базе
 app/admin/                 общая админка (свой экземпляр для каждого бота)

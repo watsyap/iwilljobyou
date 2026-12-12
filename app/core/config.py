@@ -30,6 +30,8 @@ class Config:
     admin_session_hours: int = 12
     max_login_attempts: int = 5
     lockout_minutes: int = 15
+    # Как часто Vercel запускает фоновые задачи; 0 — работает локальный worker.py
+    tick_interval_minutes: int = 0
     # Личные пароли: ADMIN_PASSWORD_HASH_<ID>. У кого личного нет — общий ADMIN_PASSWORD_HASH
     admin_password_hashes: dict[int, str] = field(default_factory=dict)
 
@@ -65,4 +67,5 @@ def load_config() -> Config:
         database_url=database_url(),
         tz=ZoneInfo(os.getenv("TIMEZONE", "Europe/Moscow")),
         admin_password_hashes=_personal_hashes(),
+        tick_interval_minutes=int(os.getenv("TICK_INTERVAL_MINUTES", "0")),
     )

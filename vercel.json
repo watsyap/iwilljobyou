@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["fra1"],
+  "functions": {
+    "asgi.py": {
+      "maxDuration": 300,
+      "excludeFiles": "{tests/**,data/**,docs/**,migrations/**,deploy/**,.venv/**,**/__pycache__/**}"
+    }
+  },
+  "schedules": {
+    "tick": {
+      "schedule": "*/15 * * * *",
+      "path": "/tasks/tick"
+    }
+  }
+}
