@@ -1,0 +1,9 @@
+# Не загружать на Vercel при деплое из терминала (vercel deploy): секреты, база, окружение
+.env
+.env.*
+data/
+.venv/
+tests/
+docs/
+**/__pycache__/
+.pytest_cache/
