@@ -98,7 +98,12 @@ hh.ru: используется только `HH_APP_TOKEN`. Токен общи
 Переменные проекта Vercel: всё из `.env` (токены ботов, `ADMIN_IDS`, хеши паролей, ключи Claude и hh,
 `WEBHOOK_SECRET`, `CRON_SECRET`) плюс `DATABASE_URL` (ставит интеграция Neon) и `TICK_INTERVAL_MINUTES=15`.
 
-Первый запуск:
+Адрес Neon для команд с мака лежит в `.env.neon` (`NEON_DATABASE_URL`, прямое подключение без пулера;
+файл не попадает в git). Vercel хранит этот адрес секретом, через `vercel env pull` его не получить.
+Удобно подставлять так:
+`DATABASE_URL="$(.venv/bin/python -c "from dotenv import dotenv_values; print(dotenv_values('.env.neon')['NEON_DATABASE_URL'])")"`.
+
+Первый запуск (сделан 2026-12-12):
 1. Миграции на Neon: `DATABASE_URL='<адрес Neon>' .venv/bin/alembic upgrade head`.
 2. Перенос данных с мака: `.venv/bin/alembic upgrade head` (локальная база), затем
    `TARGET_DATABASE_URL='<адрес Neon>' .venv/bin/python -m app.tools.sqlite_to_postgres`.
