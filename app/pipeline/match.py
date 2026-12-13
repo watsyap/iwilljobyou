@@ -52,16 +52,15 @@ def split_cities(text: str | None) -> list[str]:
     return [c.strip() for c in re.split(r"[,;\n]+", text or "") if c.strip()]
 
 
-def place_ok(v: Vacancy, formats: list[str] | None, city: str | None) -> bool:
-    formats = set(formats or [])
+def schedule_ok(v: Vacancy, schedules: list[str] | None) -> bool:
+    """Посменно / вахта / ежедневно. График не указан — не отсеиваем."""
+    return not schedules or v.schedule in schedules or v.schedule in (None, "unknown")
+
+
+def place_ok(v: Vacancy, city: str | None) -> bool:
+    # Удалёнке город не важен
     if v.work_format == "remote":
-        return not formats or "remote" in formats
-    if formats:
-        if v.work_format in ("office", "hybrid") and v.work_format not in formats:
-            return False
-        # Формат не указан, а человеку нужна только удалёнка — не рискуем
-        if v.work_format == "unknown" and formats == {"remote"}:
-            return False
+        return True
     if city:
         return bool(v.city) and norm_city(v.city) in {norm_city(c) for c in split_cities(city)}
     return True
@@ -94,7 +93,8 @@ def keywords_ok(v: Vacancy, keywords: list[str] | None) -> bool:
 def matches(v: Vacancy, seeker: Seeker, matcher: spheres.Matcher | None = None) -> bool:
     return (
         (matcher is None or matcher.ok(v))
-        and place_ok(v, seeker.work_formats, seeker.city)
+        and schedule_ok(v, seeker.schedules)
+        and place_ok(v, seeker.city)
         and salary_ok(v, seeker.salary_min, seeker.salary_currency)
         and keywords_ok(v, seeker.keywords)
     )
@@ -103,7 +103,7 @@ def matches(v: Vacancy, seeker: Seeker, matcher: spheres.Matcher | None = None) 
 def has_filters(seeker: Seeker) -> bool:
     return any(
         (
-            seeker.spheres, seeker.positions, seeker.work_formats, seeker.city,
+            seeker.spheres, seeker.positions, seeker.schedules, seeker.city,
             seeker.salary_min, seeker.seniorities, seeker.keywords,
         )
     )

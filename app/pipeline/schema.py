@@ -34,6 +34,7 @@ WorkFormat = Literal["remote", "hybrid", "office", "unknown"]
 Employment = Literal["full_time", "part_time", "project", "freelance", "internship", "unknown"]
 SalaryPeriod = Literal["month", "year", "hour", "project", "unknown"]
 ApplyMethod = Literal["email", "site_form", "telegram_dm", "unknown"]
+Schedule = Literal["shift", "rotation", "daily", "unknown"]
 Visa = Literal["not_required", "employer_provides", "required", "unknown"]
 
 COUNTRY_CODE = (
@@ -59,6 +60,11 @@ class VacancyCard(BaseModel):
     on_ship: bool = Field(description=ON_SHIP)
     visa: Visa = Field(description=VISA)
     work_format: WorkFormat
+    schedule: Schedule = Field(
+        description="График: shift — посменно (2/2, 3/3, сутки через двое, ночные смены, сменный график); "
+        "rotation — вахта (вахтовый метод, работа на судне по контракту); "
+        "daily — ежедневно (5/2, 6/1, полный день, пятидневка); unknown — не указан"
+    )
     geo_restrictions: str | None = Field(
         description="Ограничения по местонахождению/гражданству кандидата («только РФ», «вне РФ», «EU timezone»); null, если нет"
     )

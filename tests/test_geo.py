@@ -115,3 +115,32 @@ async def test_classify_existing_and_recompute(harness, monkeypatch):
         monkeypatch.setattr(geo, "config", lambda: {"cis": set(), "blocked": {"KZ"}, "visa_free": set()})
         assert await geo_tool.recompute(session) == 1
         assert (await session.get(Vacancy, rows["Повар в Алматы"].id)).geo_ok is False
+
+
+async def test_schedule_backfill(harness):
+    from app.tools import schedule as schedule_tool
+
+    sm = harness.sessionmaker
+    async with sm() as session:
+        source = Source(kind="rss", title="t", params={}, enabled=True, publish_to_channel=False,
+                        interval_minutes=60, last_new=0)
+        session.add(source)
+        await session.flush()
+        for i, title in enumerate(["Повар 2/2", "Монтажник вахта"]):
+            post = RawPost(source_id=source.id, external_id=str(i), text=title, payload={}, status="vacancy")
+            session.add(post)
+            await session.flush()
+            data = card(title=title, schedule="unknown").model_dump()
+            session.add(Vacancy(raw_post_id=post.id, idx=0, source_id=source.id, posted_at=utcnow(), **data))
+        await session.commit()
+
+    claude = FakeGeoClaude({
+        "2/2": schedule_tool.ScheduleInfo(schedule="shift"),
+        "вахта": schedule_tool.ScheduleInfo(schedule="rotation"),
+    })
+    result = await schedule_tool.classify(sm, claude)
+    assert result["found"] == {"shift": 1, "rotation": 1}
+    async with sm() as session:
+        assert {v.title: v.schedule for v in await session.scalars(select(Vacancy))} == {
+            "Повар 2/2": "shift", "Монтажник вахта": "rotation"
+        }

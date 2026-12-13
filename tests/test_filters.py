@@ -25,20 +25,32 @@ def v(**overrides) -> Vacancy:
 
 
 @pytest.mark.parametrize(
-    "vacancy, formats, city, ok",
+    "vacancy, city, ok",
     [
-        (dict(work_format="remote", city=None), [], None, True),
-        (dict(work_format="remote"), ["office"], None, False),
-        (dict(work_format="office", city="Москва"), ["remote"], None, False),
-        (dict(work_format="office", city="Москва"), ["office"], "москва", True),
-        (dict(work_format="office", city="Москва"), [], "мск", True),
-        (dict(work_format="office", city="Казань"), [], "Москва", False),
-        (dict(work_format="unknown", city=None), ["remote"], None, False),
-        (dict(work_format="remote", city="Казань"), ["remote", "office"], "Москва", True),
+        (dict(work_format="remote", city=None), "Москва", True),
+        (dict(work_format="office", city="Москва"), "москва", True),
+        (dict(work_format="office", city="Москва"), "мск", True),
+        (dict(work_format="office", city="Казань"), "Москва", False),
+        (dict(work_format="office", city="Казань"), "Москва, Казань", True),
+        (dict(work_format="office", city=None), "Москва", False),
+        (dict(work_format="office", city="Казань"), None, True),
     ],
 )
-def test_place(vacancy, formats, city, ok):
-    assert match.place_ok(v(**vacancy), formats, city) is ok
+def test_place(vacancy, city, ok):
+    assert match.place_ok(v(**vacancy), city) is ok
+
+
+@pytest.mark.parametrize(
+    "schedule, chosen, ok",
+    [
+        ("shift", [], True),
+        ("shift", ["shift", "rotation"], True),
+        ("daily", ["rotation"], False),
+        ("unknown", ["rotation"], True),
+    ],
+)
+def test_schedule(schedule, chosen, ok):
+    assert match.schedule_ok(v(schedule=schedule), chosen) is ok
 
 
 def test_salary_and_keywords():
@@ -89,7 +101,8 @@ async def test_wizard(harness):
     sent = await harness.click(ALICE, FilterCb(action="done").pack())
     assert "Какой формат" in joined(sent)
 
-    await harness.click(ALICE, FilterCb(action="toggle", value="office").pack())
+    await harness.click(ALICE, FilterCb(action="toggle", value="rotation").pack())
+    await harness.click(ALICE, FilterCb(action="toggle", value="shift").pack())
     sent = await harness.click(ALICE, FilterCb(action="done").pack())
     assert "В каком городе" in joined(sent)
     assert "Тбилиси" not in str(sent[-1].reply_markup), "без кнопок с готовыми городами"
@@ -104,7 +117,7 @@ async def test_wizard(harness):
     s = await seeker(harness)
     assert s.spheres == [kitchen, logistics], "порядок как в списке сфер"
     assert [p["title"] for p in s.positions] == ["Повар"] and s.positions[0]["sphere_id"] == kitchen
-    assert s.work_formats == ["office"] and s.city == "Москва, Казань"
+    assert s.schedules == ["shift", "rotation"] and s.city == "Москва, Казань"
     assert (s.salary_min, s.salary_currency, s.digest_hour) == (150000, "RUB", 8)
     assert s.onboarded_at is not None
 
@@ -112,14 +125,18 @@ async def test_wizard(harness):
     assert "Какая сфера" not in joined(sent), "анкета только один раз"
 
 
-async def test_remote_only_skips_city(harness):
+async def test_formats_are_schedules(harness):
     await harness.say(ALICE, "/start")
     await harness.click(ALICE, FilterCb(action="skip").pack())
     sent = await harness.click(ALICE, FilterCb(action="skip").pack())
     assert "Какой формат" in joined(sent)
-    await harness.click(ALICE, FilterCb(action="toggle", value="remote").pack())
+    buttons = " ".join(str(getattr(m, "reply_markup", "")) for m in sent)
+    assert all(t in buttons for t in ("Посменно", "Вахта", "Ежедневно"))
+    assert "Удалёнка" not in buttons and "Офис" not in buttons
+    await harness.click(ALICE, FilterCb(action="toggle", value="daily").pack())
     sent = await harness.click(ALICE, FilterCb(action="done").pack())
-    assert "Зарплата от" in joined(sent)
+    assert "В каком городе" in joined(sent)
+    assert (await seeker(harness)).schedules == ["daily"]
 
 
 async def test_skip_all(harness):

@@ -77,7 +77,9 @@ class Seeker(UserMixin, Base):
 
     # Фильтры вакансий. Пустой список или None — «любой»
     categories: Mapped[list[str] | None] = mapped_column(JSON, default=list)
-    work_formats: Mapped[list[str] | None] = mapped_column(JSON, default=list)
+    work_formats: Mapped[list[str] | None] = mapped_column(JSON, default=list)  # старый фильтр, не используется
+    # График: shift (посменно), rotation (вахта), daily (ежедневно)
+    schedules: Mapped[list[str] | None] = mapped_column(JSON, default=list)
     city: Mapped[str | None] = mapped_column(String(128))
     salary_min: Mapped[int | None] = mapped_column(Integer)
     salary_currency: Mapped[str | None] = mapped_column(String(8))
@@ -242,6 +244,7 @@ class Vacancy(Base):
     # Сфера: у вакансий работодателя — выбранная им, у остальных — по названию (app/seeker/spheres.py)
     sphere_id: Mapped[int | None] = mapped_column(ForeignKey("spheres.id", ondelete="SET NULL"), index=True)
     work_format: Mapped[str] = mapped_column(String(16))
+    schedule: Mapped[str] = mapped_column(String(16), default="unknown", server_default="unknown")
     geo_restrictions: Mapped[str | None] = mapped_column(Text)
     employment_type: Mapped[str] = mapped_column(String(16))
     salary_min: Mapped[int | None] = mapped_column(Integer)

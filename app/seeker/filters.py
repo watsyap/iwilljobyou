@@ -1,6 +1,6 @@
 """Фильтры соискателя: анкета при первом /start и меню «⚙️ Фильтры».
 
-Анкета: сфера → должности → формат → город (если не только удалёнка) → зарплата → время подборки.
+Анкета: сфера → должности → формат (посменно / вахта / ежедневно) → город → зарплата → время подборки.
 Уровень и ключевые слова настраиваются в меню. Каждый шаг можно пропустить.
 Сферы и должности можно выбрать из списка или написать свои (app/seeker/spheres.py).
 Всё, что человек пишет сам, проверяется на мат (app/core/moderation.py).
@@ -21,13 +21,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import moderation
 from app.core.config import Config
 from app.core.models import Seeker, utcnow
+from app.core.vacancy_text import SCHEDULE_TITLES
 from app.pipeline.match import split_cities
 from app.seeker import spheres as sph
 from app.seeker.keyboards import BTN_FILTERS, user_menu
 
 log = logging.getLogger(__name__)
 
-FORMAT_TITLES = {"remote": "Удалёнка", "office": "Офис", "hybrid": "Гибрид"}
+FORMAT_TITLES = SCHEDULE_TITLES  # «Формат работы» — график: посменно, вахта, ежедневно
 LEVEL_TITLES = {
     "intern": "Стажёр",
     "junior": "Junior",
@@ -50,7 +51,7 @@ CURRENCIES = [
 WIZARD = ["spheres", "positions", "formats", "city", "salary", "hour"]
 TOGGLE_OPTIONS = {"formats": FORMAT_TITLES, "levels": LEVEL_TITLES}
 # Шаг анкеты → поле соискателя
-TOGGLE_FIELDS = {"formats": "work_formats", "levels": "seniorities"}
+TOGGLE_FIELDS = {"formats": "schedules", "levels": "seniorities"}
 # Шаги с вариантами из базы: варианты лежат в состоянии (options), значения — id сферы или номер должности
 DYNAMIC = ("spheres", "positions")
 
@@ -118,7 +119,7 @@ async def filters_text(session: AsyncSession, seeker: Seeker, config: Config) ->
         "⚙️ <b>Мои фильтры</b>\n",
         f"Сфера: {escape(', '.join(x.title for x in await sph.by_ids(session, seeker.spheres))) or 'любая'}",
         f"Должности: {escape(', '.join(p['title'] for p in seeker.positions or [])) or 'все в выбранных сферах'}",
-        f"Формат: {_titles(seeker.work_formats, FORMAT_TITLES) or 'любой'}",
+        f"Формат: {_titles(seeker.schedules, FORMAT_TITLES) or 'любой'}",
         f"Город: {escape(seeker.city) if seeker.city else 'любой'}",
         f"Зарплата: {salary or 'не важно'}",
         f"Уровень: {_titles(seeker.seniorities, LEVEL_TITLES) or 'любой'}",
@@ -171,7 +172,7 @@ PROMPTS = {
         "На какие должности претендуешь? Выбери из списка или напиши свою (можно несколько через запятую).\n"
         "Не выберешь — покажу все вакансии выбранных сфер."
     ),
-    "formats": "Какой формат работы подходит? Можно несколько.",
+    "formats": "Какой формат работы подходит: посменно, вахта или ежедневно? Можно несколько.",
     "city": "В каком городе ищешь работу? Напиши название, можно несколько через запятую: «Казань, Тбилиси».",
     "salary": "Зарплата от какой суммы в месяц? Напиши число, например «150 000» или «$2000».",
     "levels": "Какой уровень позиций показывать? Можно несколько.",
@@ -267,9 +268,6 @@ async def next_step(
         await message.answer(await filters_text(session, seeker, config), reply_markup=menu_markup())
         return
     rest = WIZARD[WIZARD.index(done) + 1:]
-    # Только удалёнка — город не нужен
-    if seeker.work_formats == ["remote"] and "city" in rest:
-        rest.remove("city")
     if rest:
         await ask(rest[0], message, state, seeker, config, session)
     else:
@@ -540,6 +538,7 @@ async def reset(
 ) -> None:
     await state.clear()
     db_user.categories, db_user.work_formats, db_user.seniorities, db_user.keywords = [], [], [], []
+    db_user.schedules = []
     db_user.spheres, db_user.positions = [], []
     db_user.city, db_user.salary_min, db_user.salary_currency = None, None, None
     await callback.message.edit_text(await filters_text(session, db_user, config), reply_markup=menu_markup())

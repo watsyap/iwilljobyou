@@ -26,6 +26,8 @@ CATEGORY_TITLES = {
     "other": "Другое",
 }
 
+SCHEDULE_TITLES = {"shift": "Посменно", "rotation": "Вахта", "daily": "Ежедневно"}
+
 PERIODS = {"month": "/мес", "year": "/год", "hour": "/час", "project": " за проект"}
 
 
@@ -83,6 +85,8 @@ def full(v: Vacancy) -> str:
         lines.append(f"📍 {escape(place)}")
     if salary:
         lines.append(f"💰 {escape(salary)}")
+    if v.schedule in SCHEDULE_TITLES:
+        lines.append(f"🕒 {SCHEDULE_TITLES[v.schedule]}")
     if v.requirements:
         lines.append(f"\n<b>Требования:</b> {escape(v.requirements)}")
     if v.responsibilities:

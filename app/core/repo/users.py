@@ -76,7 +76,7 @@ async def wipe(session: AsyncSession, model: UserModel, tg_id: int):
         user.contact_telegram = None
         user.phone, user.phone_apps, user.other_contacts = None, [], []
         user.categories, user.work_formats, user.seniorities, user.keywords = [], [], [], []
-        user.spheres, user.positions = [], []
+        user.spheres, user.positions, user.schedules = [], [], []
         user.city, user.salary_min, user.salary_currency = None, None, None
         await session.execute(delete(CVFile).where(CVFile.seeker_id == tg_id))
         await session.execute(delete(Delivery).where(Delivery.seeker_id == tg_id))

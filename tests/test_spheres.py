@@ -228,10 +228,10 @@ async def test_employer_sphere_and_channel_tag(harness, fake_parse):
     sent = await harness.click(HR, EmpCb(action="field", id=vacancy_id, arg="category").pack(), EMP)
     assert "Качество и пищевая безопасность" in markups(sent) and "IT" not in markups(sent)
     await harness.click(HR, EmpCb(action="set", id=vacancy_id, arg=f"sphere={quality}").pack(), EMP)
-    await harness.click(HR, EmpCb(action="set", id=vacancy_id, arg="format=remote").pack(), EMP)
+    await harness.click(HR, EmpCb(action="set", id=vacancy_id, arg="schedule=rotation").pack(), EMP)
     async with harness.sessionmaker() as session:
         vacancy = await session.get(Vacancy, vacancy_id)
-        assert vacancy.sphere_id == quality and vacancy.work_format == "remote"
+        assert vacancy.sphere_id == quality and vacancy.schedule == "rotation"
         title = await spheres.title_of(session, vacancy.sphere_id)
     assert channel.post_text(vacancy, title).endswith("#Качество_и_пищевая_безопасность")
 

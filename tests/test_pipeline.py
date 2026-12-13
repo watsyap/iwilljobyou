@@ -152,7 +152,7 @@ def card(**overrides) -> VacancyCard:
     data = dict(
         title="Бухгалтер", category="finance", seniority="unknown", company="ООО Ромашка",
         country="Россия", city="Москва", country_code="RU", on_ship=False, visa="unknown",
-        work_format="office", geo_restrictions=None,
+        work_format="office", schedule="daily", geo_restrictions=None,
         employment_type="full_time", salary_min=90000, salary_max=None, salary_currency="RUB",
         salary_period="month", experience_years_min=3, skills=["1С"], responsibilities=None,
         requirements=None, perks=None, emails=[], telegram_contacts=[], apply_urls=[],

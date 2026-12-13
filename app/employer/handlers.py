@@ -329,7 +329,7 @@ async def edit_field(
     field = callback_data.arg
     await callback.answer()
     if field == "format":
-        buttons = [_btn(title, "set", vacancy.id, f"format={key}") for key, title in FORMAT_TITLES.items()]
+        buttons = [_btn(title, "set", vacancy.id, f"schedule={key}") for key, title in FORMAT_TITLES.items()]
         await callback.message.answer("Формат работы:", reply_markup=_inline(buttons))
         return
     if field == "category":
@@ -379,8 +379,8 @@ async def set_choice(callback: CallbackQuery, callback_data: EmpCb, session: Asy
         return
     # «:» — разделитель callback_data в aiogram, поэтому поле и значение через «=»
     field, _, value = callback_data.arg.partition("=")
-    if field == "format" and value in FORMAT_TITLES:
-        vacancy.work_format = value
+    if field == "schedule" and value in FORMAT_TITLES:
+        vacancy.schedule = value
     elif field == "sphere" and value.isdigit():
         sphere = await session.get(Sphere, int(value))
         if sphere is None or sphere.hidden:
