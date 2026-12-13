@@ -1,0 +1,18 @@
+{
+  "_comment": "Какие вакансии показывать соискателям. Коды стран — ISO 3166-1 alpha-2. Порядок проверки: работа на судне → СНГ → запрещённые регионы → страна не указана → безвизовые для граждан РФ → в тексте сказано, что виза не нужна или её оформляет работодатель. После правки: python -m app.tools.geo recompute.",
+  "cis": ["RU", "BY", "KZ", "KG", "TJ", "UZ", "AM", "AZ", "MD", "TM"],
+  "blocked": {
+    "north_america": ["US", "CA", "MX", "PR", "GL", "BM"],
+    "europe": [
+      "AL", "AD", "AT", "BE", "BA", "BG", "HR", "CY", "CZ", "DK", "EE", "FI", "FR", "DE", "GR", "HU", "IS", "IE",
+      "IT", "XK", "LV", "LI", "LT", "LU", "MT", "MC", "ME", "NL", "MK", "NO", "PL", "PT", "RO", "SM", "RS", "SK",
+      "SI", "ES", "SE", "CH", "GB", "UA", "VA", "GI", "FO", "IM", "JE", "GG"
+    ],
+    "gulf": ["AE", "QA", "SA", "BH", "OM", "KW"]
+  },
+  "_visa_free_ru_comment": "Въезд без визы для граждан РФ (без оформления визы заранее). Список меняется — проверяйте актуальность.",
+  "visa_free_ru": [
+    "GE", "TR", "IL", "TN", "MA", "TH", "VN", "MY", "PH", "LA", "MN", "KR", "HK", "MO", "MV", "MU", "SC", "ZA",
+    "BR", "AR", "CL", "PE", "EC", "CO", "UY", "PY", "BO", "VE", "CU", "NI", "GT", "HN", "SV", "DO", "FJ", "VU"
+  ]
+}

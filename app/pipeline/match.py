@@ -110,6 +110,8 @@ async def matching(
     now = utcnow()
     query = select(Vacancy).where(
         Vacancy.duplicate_of.is_(None),
+        # Только разрешённые страны (app/pipeline/geo.py); неклассифицированные не показываем
+        Vacancy.geo_ok.is_(True),
         # Вакансии работодателей — только опубликованные и не истёкшие
         Vacancy.status == "published",
         or_(Vacancy.expires_at.is_(None), Vacancy.expires_at > now),

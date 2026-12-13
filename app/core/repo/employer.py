@@ -6,6 +6,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models import Application, Employer, Seeker, Vacancy, utcnow
+from app.pipeline import geo
 from app.pipeline.schema import VacancyCard
 
 STATUS_TITLES = {
@@ -33,7 +34,7 @@ async def active_count(session: AsyncSession, employer_id: int) -> int:
 
 
 async def create_draft(session: AsyncSession, employer: Employer, card: VacancyCard, text: str) -> Vacancy:
-    data = card.model_dump()
+    data = geo.card_fields(card)
     data["company"] = data.get("company") or employer.company
     vacancy = Vacancy(
         employer_id=employer.tg_id,

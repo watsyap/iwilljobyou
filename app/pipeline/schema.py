@@ -34,6 +34,18 @@ WorkFormat = Literal["remote", "hybrid", "office", "unknown"]
 Employment = Literal["full_time", "part_time", "project", "freelance", "internship", "unknown"]
 SalaryPeriod = Literal["month", "year", "hour", "project", "unknown"]
 ApplyMethod = Literal["email", "site_form", "telegram_dm", "unknown"]
+Visa = Literal["not_required", "employer_provides", "required", "unknown"]
+
+COUNTRY_CODE = (
+    "ISO 3166-1 alpha-2 страны, где работать (GE, KZ, US…). Для удалёнки — страна компании-нанимателя, "
+    "если её можно понять. Для работы на судне — null. Не известна — null"
+)
+ON_SHIP = "Работа на судне: круизный лайнер, паром, яхта, торговое или рыболовное судно"
+VISA = (
+    "not_required — в тексте сказано, что виза не нужна; employer_provides — визу или разрешение на работу "
+    "оформляет работодатель; required — кандидат должен сам иметь визу или право работать в стране "
+    "(для судов — любая нужная виза C1/D или шенгенская, даже если с ней помогают); unknown — не сказано"
+)
 
 
 class VacancyCard(BaseModel):
@@ -43,6 +55,9 @@ class VacancyCard(BaseModel):
     company: str | None = Field(description="Название компании; null, если не указано")
     country: str | None = Field(description="Страна вакансии или офиса; null, если не указана")
     city: str | None
+    country_code: str | None = Field(description=COUNTRY_CODE)
+    on_ship: bool = Field(description=ON_SHIP)
+    visa: Visa = Field(description=VISA)
     work_format: WorkFormat
     geo_restrictions: str | None = Field(
         description="Ограничения по местонахождению/гражданству кандидата («только РФ», «вне РФ», «EU timezone»); null, если нет"
@@ -75,3 +90,11 @@ class PostAnalysis(BaseModel):
     )
     not_vacancy_reason: str | None = Field(description="Для not_vacancy — коротко, что это за пост; иначе null")
     vacancies: list[VacancyCard] = Field(description="Пусто для not_vacancy; одна для vacancy; каждая отдельно для digest")
+
+
+class GeoInfo(BaseModel):
+    """Только география — для уже разобранных вакансий (python -m app.tools.geo classify)."""
+
+    country_code: str | None = Field(description=COUNTRY_CODE)
+    on_ship: bool = Field(description=ON_SHIP)
+    visa: Visa = Field(description=VISA)

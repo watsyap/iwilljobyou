@@ -6,6 +6,7 @@ from app.admin import keyboards as admin_kb
 from app.core.models import Application, CVFile, RawPost, Seeker, Source, Vacancy, utcnow
 from app.seeker import handlers as h
 from app.seeker.handlers import SeekerCb
+from app.pipeline import geo
 from tests.conftest import ADMIN, ALICE, joined
 from tests.test_admin import login
 from tests.test_pipeline import card
@@ -95,7 +96,7 @@ async def add_vacancies(harness) -> list[int]:
             await session.flush()
             v = Vacancy(raw_post_id=post.id, idx=0, source_id=source.id, posted_at=utcnow(),
                         url=f"https://example.com/{i}",
-                        **card(title=title, emails=["hr@example.com"]).model_dump())
+                        **geo.card_fields(card(title=title, emails=["hr@example.com"])))
             if dup_of:
                 v.duplicate_of = ids[0]
             session.add(v)

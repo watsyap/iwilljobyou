@@ -22,6 +22,7 @@ from app.jobs import cv as cv_jobs
 from app.jobs import tick
 from app.seeker import handlers as h
 from app.seeker.keyboards import SeekerCb
+from app.pipeline import geo
 from tests.conftest import ADMIN, ALICE, joined
 from tests.test_filters import add
 from tests.test_pipeline import card
@@ -54,7 +55,7 @@ def result(**overrides) -> TailoredCV:
 
 
 def vacancy() -> Vacancy:
-    return Vacancy(**card(title="Главный бухгалтер", requirements="Опыт от 5 лет").model_dump())
+    return Vacancy(**geo.card_fields(card(title="Главный бухгалтер", requirements="Опыт от 5 лет")))
 
 
 def test_problems_and_sanitize():

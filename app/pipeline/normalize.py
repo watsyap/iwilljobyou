@@ -13,6 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.models import RawPost, Source, Vacancy, utcnow
+from app.pipeline import geo
 from app.pipeline.schema import PostAnalysis
 
 log = logging.getLogger(__name__)
@@ -49,6 +50,9 @@ SYSTEM_PROMPT = """Ты разбираешь посты о работе из Tel
   бери старший. Неясно — unknown. Для рабочих и линейных профессий без грейдов — unknown.
 - category выбирай по сути работы, а не по сфере компании: бухгалтер в IT-компании — finance.
 - Страны и города пиши по-русски («Москва», «США»). «Весь мир», «вне РФ», «только РФ» — это geo_restrictions.
+- country_code — двухбуквенный код страны работы, даже если страна понятна только по городу (Тбилиси → GE).
+- Виза: «visa sponsorship», «визу оформляем» → employer_provides; «must have the right to work in…»,
+  «EU work permit required» → required.
 - Контакты бери только из этого поста. Ссылку на сам канал не считай контактом.
   @username и t.me/username — в telegram_contacts; адреса сайтов и форм — в apply_urls.
 - responsibilities, requirements, perks, summary пиши по-русски кратко, даже если пост на английском.
@@ -145,7 +149,7 @@ def _vacancy_rows(post: RawPost, analysis: PostAnalysis) -> list[Vacancy]:
             source_id=post.source_id,
             url=post.url,
             posted_at=post.posted_at or post.collected_at,
-            **card.model_dump(),
+            **geo.card_fields(card),
         )
         for idx, card in enumerate(analysis.vacancies)
     ]

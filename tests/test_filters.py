@@ -12,6 +12,7 @@ from app.jobs import digest
 from app.pipeline import match
 from app.seeker import keyboards as kb
 from app.seeker.filters import FilterCb, parse_keywords, parse_salary
+from app.pipeline import geo
 from tests.conftest import ALICE, joined
 from tests.test_pipeline import card
 
@@ -19,7 +20,7 @@ from tests.test_pipeline import card
 
 
 def v(**overrides) -> Vacancy:
-    return Vacancy(**{**card().model_dump(), **overrides})
+    return Vacancy(**{**geo.card_fields(card()), **overrides})
 
 
 @pytest.mark.parametrize(
@@ -145,7 +146,7 @@ async def add(harness, **fields) -> int:
         await session.flush()
         created = fields.pop("created_at", utcnow())
         vacancy = Vacancy(raw_post_id=post.id, idx=0, source_id=source.id, posted_at=created, created_at=created,
-                          **{**card().model_dump(), **fields})
+                          **{**geo.card_fields(card()), **fields})
         session.add(vacancy)
         await session.commit()
         return vacancy.id

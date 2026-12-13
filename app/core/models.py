@@ -223,6 +223,12 @@ class Vacancy(Base):
     company: Mapped[str | None] = mapped_column(String(256))
     country: Mapped[str | None] = mapped_column(String(128))
     city: Mapped[str | None] = mapped_column(String(128))
+    # Страна (ISO), работа на судне и виза → geo_ok: показывать ли соискателям (app/pipeline/geo.py).
+    # geo_ok NULL — вакансия ещё не классифицирована (python -m app.tools.geo classify)
+    country_code: Mapped[str | None] = mapped_column(String(2))
+    on_ship: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    visa: Mapped[str] = mapped_column(String(20), default="unknown", server_default="unknown")
+    geo_ok: Mapped[bool | None] = mapped_column(Boolean, index=True)
     work_format: Mapped[str] = mapped_column(String(16))
     geo_restrictions: Mapped[str | None] = mapped_column(Text)
     employment_type: Mapped[str] = mapped_column(String(16))
