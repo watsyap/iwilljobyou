@@ -11,6 +11,7 @@ import re
 from html import escape
 
 from aiogram import F, Router
+from aiogram.enums import ButtonStyle
 from aiogram.filters.callback_data import CallbackData
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -70,8 +71,8 @@ class FilterSetup(StatesGroup):
     hour = State()
 
 
-def _btn(text: str, action: str, value: str = "") -> InlineKeyboardButton:
-    return InlineKeyboardButton(text=text, callback_data=FilterCb(action=action, value=value).pack())
+def _btn(text: str, action: str, value: str = "", style: ButtonStyle | None = None) -> InlineKeyboardButton:
+    return InlineKeyboardButton(text=text, callback_data=FilterCb(action=action, value=value).pack(), style=style)
 
 
 def _rows(buttons: list[InlineKeyboardButton], columns: int = 2) -> list[list[InlineKeyboardButton]]:
@@ -153,7 +154,7 @@ def _toggle_markup(step: str, options: dict[str, str], selected: list[str], wiza
     rows = _rows(buttons)
     if step == "positions" and options:
         rows.append([_btn("Все должности выбранных сфер", "pos_all")])
-    rows.append([_btn("✔️ Готово", "done")])
+    rows.append([_btn("✔️ Готово", "done", style=ButtonStyle.SUCCESS)])
     if wizard:
         rows.append([_btn("Пропустить", "skip")])
     if first:

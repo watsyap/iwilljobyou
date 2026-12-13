@@ -4,6 +4,7 @@ from html import escape
 from pathlib import PurePath
 
 from aiogram import F, Router
+from aiogram.enums import ButtonStyle
 from aiogram.filters import Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
@@ -342,7 +343,7 @@ def _apps_markup(user: Seeker) -> InlineKeyboardMarkup:
         btn(f"{'✅' if key in chosen else '☐'} {name}", "phone_app", i)
         for i, (key, name) in enumerate(contacts.APPS.items())
     ]
-    return inline(row, [btn("Готово", "phone_done")])
+    return inline(row, [btn("✔️ Готово", "phone_done", style=ButtonStyle.SUCCESS)])
 
 
 async def _save_phone(message: Message, state: FSMContext, db_user: Seeker, phone: str) -> None:

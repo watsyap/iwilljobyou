@@ -1,5 +1,6 @@
 """Кнопки бота соискателя: общие для основного меню, фильтров и подборки."""
 
+from aiogram.enums import ButtonStyle
 from aiogram.filters.callback_data import CallbackData
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, ReplyKeyboardMarkup
 
@@ -18,8 +19,8 @@ class SeekerCb(CallbackData, prefix="sk"):
     id: int = 0
 
 
-def btn(text: str, action: str, id: int = 0) -> InlineKeyboardButton:
-    return InlineKeyboardButton(text=text, callback_data=SeekerCb(action=action, id=id).pack())
+def btn(text: str, action: str, id: int = 0, style: ButtonStyle | None = None) -> InlineKeyboardButton:
+    return InlineKeyboardButton(text=text, callback_data=SeekerCb(action=action, id=id).pack(), style=style)
 
 
 def inline(*rows: list[InlineKeyboardButton]) -> InlineKeyboardMarkup:
