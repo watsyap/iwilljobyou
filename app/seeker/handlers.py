@@ -4,7 +4,7 @@ from html import escape
 from pathlib import PurePath
 
 from aiogram import F, Router
-from aiogram.filters import Command, CommandStart, StateFilter
+from aiogram.filters import Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Document, InlineKeyboardMarkup, Message
@@ -18,6 +18,7 @@ from app.core.repo import seeker as repo
 from app.core.utils import display_name, fmt_date, fmt_dt
 from app.core.vacancy_text import full, how_to_apply
 from app.jobs import cv as cv_jobs
+from app.jobs import employer as employer_jobs
 from app.jobs import kick
 from app.pipeline import match
 from app.seeker import filters
@@ -74,9 +75,19 @@ async def show_home(message: Message, is_admin: bool) -> None:
 
 
 async def cmd_start(
-    message: Message, state: FSMContext, is_admin: bool, db_user: Seeker, config: Config
+    message: Message,
+    state: FSMContext,
+    is_admin: bool,
+    db_user: Seeker,
+    config: Config,
+    session: AsyncSession,
+    command: CommandObject,
 ) -> None:
     await state.clear()
+    # Переход из канала: t.me/<бот>?start=vac_123
+    if command.args and command.args.startswith("vac_") and command.args[4:].isdigit():
+        await show_vacancy(message, session, int(command.args[4:]))
+        return
     await show_home(message, is_admin)
     # Новичку (и тем, кто зарегистрировался до появления фильтров) — короткая анкета
     if not is_admin and db_user.onboarded_at is None:
@@ -340,12 +351,88 @@ async def feed_more(
     await callback.answer()
 
 
+async def show_vacancy(message: Message, session: AsyncSession, vacancy_id: int) -> None:
+    vacancy = await session.get(Vacancy, vacancy_id)
+    if not _is_open(vacancy):
+        await message.answer("Эта вакансия уже закрыта. Загляни в «💼 Вакансии» — там свежие.", reply_markup=user_menu())
+        return
+    await message.answer("Вакансия из нашего канала:", reply_markup=user_menu())
+    await message.answer(full(vacancy), reply_markup=vacancy_markup(vacancy.id), disable_web_page_preview=True)
+
+
+def _is_open(vacancy: Vacancy | None) -> bool:
+    return (
+        vacancy is not None
+        and vacancy.status == "published"
+        and (vacancy.expires_at is None or vacancy.expires_at > utcnow())
+    )
+
+
+def _telegram(seeker: Seeker) -> str | None:
+    return seeker.contact_telegram or (f"@{seeker.username}" if seeker.username else None)
+
+
+async def apply_to_employer(
+    callback: CallbackQuery, session: AsyncSession, seeker: Seeker, vacancy: Vacancy
+) -> None:
+    """Вакансия с нашей платформы: показываем, что уйдёт работодателю, и ждём подтверждения."""
+    telegram = _telegram(seeker)
+    if not telegram and not seeker.email:
+        await callback.answer()
+        await callback.message.answer(
+            f"Чтобы работодатель мог с тобой связаться, укажи email или Telegram в «{BTN_CONTACTS}»."
+        )
+        return
+    cv = await repo.current_cv(session, seeker.tg_id)
+    tailored = await cv_jobs.done_for(session, seeker.tg_id, vacancy.id)
+    lines = [f"Отправить отклик на «{escape(vacancy.title)}» работодателю?", "", "Он получит:"]
+    lines.append(f"• имя: {escape(seeker.full_name or 'без имени')}")
+    if telegram:
+        lines.append(f"• Telegram: {escape(telegram)}")
+    if seeker.email:
+        lines.append(f"• email: {escape(seeker.email)}")
+    if tailored:
+        lines.append("• резюме, адаптированное под эту вакансию")
+    elif cv:
+        lines.append(f"• резюме: {escape(cv.file_name or 'файл')}")
+    else:
+        lines.append(f"• без резюме — его можно загрузить в «{BTN_CV}»")
+    await callback.message.answer(
+        "\n".join(lines),
+        reply_markup=inline([btn("✅ Отправить", "apply_send", vacancy.id), btn("Отмена", "noop")]),
+    )
+    await callback.answer()
+
+
+async def apply_send(
+    callback: CallbackQuery, callback_data: SeekerCb, session: AsyncSession, db_user: Seeker
+) -> None:
+    vacancy = await session.get(Vacancy, callback_data.id)
+    if not _is_open(vacancy):
+        await callback.answer("Эта вакансия уже закрыта", show_alert=True)
+        return
+    application = await repo.apply(session, db_user.tg_id, vacancy, status="sent")
+    if application is None:
+        await callback.answer("Ты уже откликался на эту вакансию", show_alert=True)
+        return
+    await employer_jobs.request_delivery(session, application.id)
+    # Коммитим до запуска тика, иначе он может не увидеть задачу
+    await session.commit()
+    log.info("Соискатель %s откликнулся на вакансию работодателя %s", db_user.tg_id, vacancy.id)
+    await callback.message.edit_text(f"✅ Отклик на «{escape(vacancy.title)}» отправлен работодателю.")
+    await callback.answer()
+    await kick.kick_tick()
+
+
 async def apply(
     callback: CallbackQuery, callback_data: SeekerCb, session: AsyncSession, db_user: Seeker
 ) -> None:
     vacancy = await session.get(Vacancy, callback_data.id)
-    if vacancy is None:
+    if not _is_open(vacancy):
         await callback.answer("Эта вакансия уже недоступна", show_alert=True)
+        return
+    if vacancy.employer_id:
+        await apply_to_employer(callback, session, db_user, vacancy)
         return
     application = await repo.apply(session, db_user.tg_id, vacancy)
     if application is None:
@@ -490,6 +577,7 @@ def make_router() -> Router:
     cb(SeekerCb.filter(F.action == "tg_mine"))(telegram_mine)
     cb(SeekerCb.filter(F.action == "feed"))(feed_more)
     cb(SeekerCb.filter(F.action == "apply"))(apply)
+    cb(SeekerCb.filter(F.action == "apply_send"))(apply_send)
     cb(SeekerCb.filter(F.action == "apps"))(applications_more)
     cb(filters.FilterCb.filter(F.action == "show"))(show_matching)
     cb(SeekerCb.filter(F.action == "tailor"))(tailor_request)

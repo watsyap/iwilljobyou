@@ -48,6 +48,16 @@ async def in_progress(session: AsyncSession, seeker_id: int, vacancy_id: int) ->
     )
 
 
+async def done_for(session: AsyncSession, seeker_id: int, vacancy_id: int) -> AiJob | None:
+    """Последняя готовая адаптация CV человека под эту вакансию."""
+    return await session.scalar(
+        select(AiJob)
+        .where(AiJob.seeker_id == seeker_id, AiJob.vacancy_id == vacancy_id, AiJob.status == "done")
+        .order_by(AiJob.id.desc())
+        .limit(1)
+    )
+
+
 async def request(session: AsyncSession, seeker_id: int, vacancy_id: int, cv_file_id: int) -> AiJob:
     job = AiJob(
         seeker_id=seeker_id, vacancy_id=vacancy_id, cv_file_id=cv_file_id, kind=TAILOR,

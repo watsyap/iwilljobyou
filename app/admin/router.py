@@ -9,6 +9,7 @@ from aiogram.types import CallbackQuery, Message, MessageOriginUser
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin import keyboards as kb
+from app.admin.moderation import make_moderation_router
 from app.admin.sources import make_sources_router
 from app.admin.views import USERS_TITLES, send_admin_menu, user_card_text, worker_status
 from app.core.config import Config
@@ -49,6 +50,8 @@ def make_admin_router(kind: BotKind, show_home: HomeFn) -> Router:
     panel.callback_query.filter(IsAdmin())
 
     panel.include_router(make_sources_router(kind))
+    if kind == BotKind.EMPLOYER:
+        panel.include_router(make_moderation_router())
     router.include_routers(auth, panel)
 
     # --- Вход и выход ---

@@ -5,7 +5,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.models import AiJob, Application, CVFile, Delivery, Seeker, UserModel, utcnow
+from app.core.models import AiJob, Application, CVFile, Delivery, Employer, Seeker, UserModel, utcnow
 
 
 async def touch(session: AsyncSession, model: UserModel, tg_user: TgUser, trial_days: int):

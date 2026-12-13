@@ -10,7 +10,7 @@ from datetime import datetime
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.models import Application, Delivery, Seeker, Vacancy
+from app.core.models import Application, Delivery, Seeker, Vacancy, utcnow
 
 # Сколько свежих вакансий просматривать за раз, прежде чем фильтровать в Python
 SCAN_LIMIT = 500
@@ -107,8 +107,12 @@ async def matching(
     limit: int = 20,
 ) -> list[Vacancy]:
     """Подходящие уникальные вакансии, свежие первыми, без тех, на которые человек откликнулся."""
+    now = utcnow()
     query = select(Vacancy).where(
         Vacancy.duplicate_of.is_(None),
+        # Вакансии работодателей — только опубликованные и не истёкшие
+        Vacancy.status == "published",
+        or_(Vacancy.expires_at.is_(None), Vacancy.expires_at > now),
         Vacancy.id.not_in(
             select(Application.vacancy_id).where(
                 Application.seeker_id == seeker.tg_id, Application.vacancy_id.is_not(None)

@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from aiogram import Bot
-from aiogram.methods import TelegramMethod
+from aiogram.methods import SendMessage, TelegramMethod
 from aiogram.types import CallbackQuery, Chat, Message, Update, User
 from sqlalchemy.pool import StaticPool
 
@@ -26,15 +26,25 @@ ALICE = User(id=200, is_bot=False, first_name="Alice", username="alice")
 BOB = User(id=300, is_bot=False, first_name="Bob")
 
 TOKENS = {BotKind.SEEKER: "111:seeker", BotKind.EMPLOYER: "222:employer"}
+CHANNEL = "@test_jobs"
 
 
 class FakeBot(Bot):
     def __init__(self, token: str) -> None:
         super().__init__(token)
         self.sent: list[TelegramMethod] = []
+        self._message_ids = itertools.count(1000)
 
     async def __call__(self, method, request_timeout=None):
         self.sent.append(method)
+        if isinstance(method, SendMessage):
+            # Публикация в канал запоминает id поста — отдаём настоящее сообщение
+            return Message(
+                message_id=next(self._message_ids),
+                date=datetime.now(),
+                chat=Chat(id=0, type="channel"),
+                text=method.text,
+            )
         return True
 
 
@@ -116,6 +126,7 @@ async def harness():
         trial_days=3,
         database_url="sqlite+aiosqlite://",
         tz=ZoneInfo("Europe/Moscow"),
+        channel_id=CHANNEL,
     )
     yield Harness(config, make_sessionmaker(engine))
     await engine.dispose()

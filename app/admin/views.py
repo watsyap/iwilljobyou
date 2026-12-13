@@ -19,7 +19,9 @@ USERS_TITLES = {
 
 
 async def send_admin_menu(message: Message, kind: BotKind) -> None:
-    await message.answer(f"🛠 Админка · {BOT_TITLES[kind]}", reply_markup=kb.admin_menu())
+    await message.answer(
+        f"🛠 Админка · {BOT_TITLES[kind]}", reply_markup=kb.admin_menu(kind == BotKind.EMPLOYER)
+    )
 
 
 def user_card_text(user, config: Config) -> str:

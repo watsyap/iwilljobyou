@@ -88,6 +88,15 @@ class Seeker(UserMixin, Base):
 class Employer(UserMixin, Base):
     __tablename__ = "employers"
 
+    org_type: Mapped[str | None] = mapped_column(String(16))  # agency | employer
+    company: Mapped[str | None] = mapped_column(String(256))
+    contact_name: Mapped[str | None] = mapped_column(String(256))
+    # Как связаться: телефон, email или Telegram — как написал человек
+    contact: Mapped[str | None] = mapped_column(String(256))
+    website: Mapped[str | None] = mapped_column(String(512))
+    # Когда заполнен профиль компании; None — регистрация не пройдена
+    registered_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
 
 UserModel = type[Seeker] | type[Employer]
 
@@ -177,15 +186,25 @@ class RawPost(Base):
 
 
 class Vacancy(Base):
-    """Карточка вакансии, извлечённая из поста. Один пост-подборка даёт несколько карточек."""
+    """Карточка вакансии: из поста источника (raw_post_id) или от работодателя (employer_id)."""
 
     __tablename__ = "vacancies"
     __table_args__ = (UniqueConstraint("raw_post_id", "idx"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    raw_post_id: Mapped[int] = mapped_column(ForeignKey("raw_posts.id", ondelete="CASCADE"), index=True)
+    raw_post_id: Mapped[int | None] = mapped_column(ForeignKey("raw_posts.id", ondelete="CASCADE"), index=True)
     idx: Mapped[int] = mapped_column(Integer, default=0)
-    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), index=True)
+    source_id: Mapped[int | None] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), index=True)
+    employer_id: Mapped[int | None] = mapped_column(ForeignKey("employers.tg_id", ondelete="CASCADE"), index=True)
+    # Вакансии из источников сразу published. От работодателя: draft → pending → published | rejected;
+    # published → closed (закрыл работодатель) | expired (истёк срок)
+    status: Mapped[str] = mapped_column(String(16), default="published", server_default="published", index=True)
+    original_text: Mapped[str | None] = mapped_column(Text)
+    reject_reason: Mapped[str | None] = mapped_column(Text)
+    moderated_by: Mapped[int | None] = mapped_column(BigInteger)
+    channel_message_id: Mapped[int | None] = mapped_column(BigInteger)
+    published_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)
     url: Mapped[str | None] = mapped_column(Text)
     posted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

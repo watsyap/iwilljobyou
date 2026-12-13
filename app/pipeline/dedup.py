@@ -126,7 +126,10 @@ async def run(session: AsyncSession) -> dict[str, int]:
     since = utcnow() - timedelta(days=WINDOW_DAYS * 2)
     cards = list(
         await session.scalars(
-            select(Vacancy).where(Vacancy.created_at >= since).order_by(Vacancy.posted_at, Vacancy.id)
+            # Вакансии работодателей не склеиваем: иначе своя вакансия могла бы спрятаться за чужой копией
+            select(Vacancy)
+            .where(Vacancy.created_at >= since, Vacancy.employer_id.is_(None))
+            .order_by(Vacancy.posted_at, Vacancy.id)
         )
     )
     generic = _generic_urls(cards)

@@ -15,9 +15,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Config
 from app.core.models import MODEL_BY_KIND, BotKind, utcnow
+from app.core.repo import employer as employer_repo
 from app.core.repo import kv, tasks, users
 from app.factory import bot_tokens, make_bot
-from app.jobs import cv, digest
+from app.jobs import cv, digest, employer
 from app.pipeline import collect, dedup, normalize
 
 log = logging.getLogger(__name__)
@@ -101,6 +102,13 @@ async def handle_tailor(ctx: Context, payload: dict[str, Any]) -> None:
         await cv.run(session, ctx.bot(BotKind.SEEKER), ctx.claude, payload["job_id"])
 
 
+async def handle_deliver(ctx: Context, payload: dict[str, Any]) -> None:
+    async with ctx.sessionmaker() as session:
+        await employer.deliver(
+            session, ctx.bot(BotKind.SEEKER), ctx.bot(BotKind.EMPLOYER), payload["application_id"]
+        )
+
+
 async def handle_broadcast(ctx: Context, payload: dict[str, Any]) -> None:
     """Рассылка порциями: следующая порция — отдельная задача, чтобы не упереться в лимит времени."""
     kind = BotKind(payload["bot_kind"])
@@ -135,6 +143,7 @@ HANDLERS: dict[str, Handler] = {
     BROADCAST: handle_broadcast,
     digest.DIGEST: handle_digest,
     cv.TAILOR: handle_tailor,
+    employer.DELIVER: handle_deliver,
 }
 
 
@@ -144,6 +153,7 @@ async def run_once(ctx: Context) -> bool:
         await kv.put(session, kv.WORKER_HEARTBEAT, utcnow().isoformat())
         await tasks.requeue_stale(session, STALE_TASK)
         await collect.schedule_due(session)
+        await employer_repo.expire(session)
         if ctx.config is not None:
             await digest.schedule_digests(session, ctx.config)
         task = await tasks.claim_next(session)

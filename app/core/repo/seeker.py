@@ -58,7 +58,9 @@ async def feed(session: AsyncSession, seeker: Seeker, offset: int, limit: int) -
     )
 
 
-async def apply(session: AsyncSession, seeker_id: int, vacancy: Vacancy) -> Application | None:
+async def apply(
+    session: AsyncSession, seeker_id: int, vacancy: Vacancy, status: str = "applied"
+) -> Application | None:
     """Записывает отклик. None — человек уже откликался на эту вакансию."""
     exists = await session.scalar(
         select(Application).where(Application.seeker_id == seeker_id, Application.vacancy_id == vacancy.id)
@@ -73,7 +75,7 @@ async def apply(session: AsyncSession, seeker_id: int, vacancy: Vacancy) -> Appl
         company=vacancy.company,
         url=vacancy.url or (vacancy.apply_urls[0] if vacancy.apply_urls else None),
         cv_file_id=cv.id if cv else None,
-        status="applied",
+        status=status,
     )
     session.add(application)
     try:
