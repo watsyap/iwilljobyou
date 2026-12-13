@@ -7,10 +7,11 @@ import pytest
 from aiogram.methods import SendMessage
 from sqlalchemy import select
 
-from app.core.models import BotKind, Delivery, RawPost, Seeker, Source, Task, Vacancy, utcnow
+from app.core.models import BotKind, Delivery, RawPost, Seeker, Source, Sphere, Task, Vacancy, utcnow
 from app.jobs import digest
 from app.pipeline import match
 from app.seeker import keyboards as kb
+from app.seeker import spheres
 from app.seeker.filters import FilterCb, parse_keywords, parse_salary
 from app.pipeline import geo
 from tests.conftest import ALICE, joined
@@ -66,29 +67,44 @@ async def seeker(harness, user=ALICE) -> Seeker:
         return await session.get(Seeker, user.id)
 
 
+async def sphere_id(harness, key: str) -> int:
+    async with harness.sessionmaker() as session:
+        await spheres.ensure(session)
+        await session.commit()
+        return await session.scalar(select(Sphere.id).where(Sphere.key == key))
+
+
 async def test_wizard(harness):
     sent = await harness.say(ALICE, "/start")
-    assert "Какая сфера" in joined(sent)
+    assert "Какая сфера" in joined(sent) and "Кухня и питание" in str(sent[-1].reply_markup)
+    assert "IT" not in str(sent[-1].reply_markup), "только наши сферы"
+    kitchen, logistics = await sphere_id(harness, "kitchen"), await sphere_id(harness, "logistics")
 
-    await harness.click(ALICE, FilterCb(action="toggle", value="finance").pack())
-    await harness.click(ALICE, FilterCb(action="toggle", value="it").pack())
+    await harness.click(ALICE, FilterCb(action="toggle", value=str(logistics)).pack())
+    await harness.click(ALICE, FilterCb(action="toggle", value=str(kitchen)).pack())
+    sent = await harness.click(ALICE, FilterCb(action="done").pack())
+    assert "На какие должности" in joined(sent) and "Кладовщик" in str(sent[-1].reply_markup)
+
+    await harness.click(ALICE, FilterCb(action="toggle", value="0").pack())  # Повар — первая должность кухни
     sent = await harness.click(ALICE, FilterCb(action="done").pack())
     assert "Какой формат" in joined(sent)
 
     await harness.click(ALICE, FilterCb(action="toggle", value="office").pack())
     sent = await harness.click(ALICE, FilterCb(action="done").pack())
     assert "В каком городе" in joined(sent)
+    assert "Тбилиси" not in str(sent[-1].reply_markup), "без кнопок с готовыми городами"
 
-    sent = await harness.say(ALICE, "Москва")
+    sent = await harness.say(ALICE, "Москва, Казань")
     assert "Зарплата от" in joined(sent)
     sent = await harness.say(ALICE, "150к")
     assert "Во сколько присылать" in joined(sent)
     sent = await harness.click(ALICE, FilterCb(action="hour", value="8").pack())
-    assert "Готово" in joined(sent)
+    assert "Готово" in joined(sent) and "Должности: Повар" in joined(sent)
 
     s = await seeker(harness)
-    assert s.categories == ["it", "finance"], "порядок как в списке сфер"
-    assert s.work_formats == ["office"] and s.city == "Москва"
+    assert s.spheres == [kitchen, logistics], "порядок как в списке сфер"
+    assert [p["title"] for p in s.positions] == ["Повар"] and s.positions[0]["sphere_id"] == kitchen
+    assert s.work_formats == ["office"] and s.city == "Москва, Казань"
     assert (s.salary_min, s.salary_currency, s.digest_hour) == (150000, "RUB", 8)
     assert s.onboarded_at is not None
 
@@ -99,6 +115,8 @@ async def test_wizard(harness):
 async def test_remote_only_skips_city(harness):
     await harness.say(ALICE, "/start")
     await harness.click(ALICE, FilterCb(action="skip").pack())
+    sent = await harness.click(ALICE, FilterCb(action="skip").pack())
+    assert "Какой формат" in joined(sent)
     await harness.click(ALICE, FilterCb(action="toggle", value="remote").pack())
     sent = await harness.click(ALICE, FilterCb(action="done").pack())
     assert "Зарплата от" in joined(sent)
@@ -164,12 +182,12 @@ async def set_filters(harness, **fields) -> None:
 async def test_feed_uses_filters(harness):
     await harness.say(ALICE, "/start")
     await add(harness, title="Бухгалтер", category="finance")
-    await add(harness, title="Разработчик Python", category="it")
-    await set_filters(harness, categories=["it"])
+    await add(harness, title="Повар горячего цеха", category="hospitality")
+    await set_filters(harness, spheres=[await sphere_id(harness, "kitchen")])
     sent = await harness.say(ALICE, kb.BTN_VACANCIES)
-    assert "Разработчик Python" in joined(sent) and "Бухгалтер" not in joined(sent)
+    assert "Повар горячего цеха" in joined(sent) and "Бухгалтер" not in joined(sent)
 
-    await set_filters(harness, categories=["legal"])
+    await set_filters(harness, spheres=[await sphere_id(harness, "quality")])
     sent = await harness.say(ALICE, kb.BTN_VACANCIES)
     assert "По твоим фильтрам пока ничего" in joined(sent)
 
@@ -204,8 +222,8 @@ async def test_digest_scheduling(harness, clock):
 
 async def test_digest_sends_new_matching_once(harness, clock):
     await harness.say(ALICE, "/start")
-    await set_filters(harness, categories=["it"], digest_hour=10)
-    await add(harness, title="Разработчик Python", category="it")
+    await set_filters(harness, spheres=[await sphere_id(harness, "kitchen")], digest_hour=10)
+    await add(harness, title="Повар-универсал", category="hospitality")
     await add(harness, title="Бухгалтер", category="finance")
     bot = harness.bots[BotKind.SEEKER]
 
@@ -213,19 +231,19 @@ async def test_digest_sends_new_matching_once(harness, clock):
     async with harness.sessionmaker() as session:
         assert await digest.send_digest(session, bot, harness.config, ALICE.id) == 1
     texts = joined([m for m in bot.sent if isinstance(m, SendMessage)])
-    assert "Подборка на сегодня" in texts and "Разработчик Python" in texts and "Бухгалтер" not in texts
+    assert "Подборка на сегодня" in texts and "Повар-универсал" in texts and "Бухгалтер" not in texts
 
     async with harness.sessionmaker() as session:
         assert await digest.send_digest(session, bot, harness.config, ALICE.id) == 0, "сегодня уже было"
         assert len(list(await session.scalars(select(Delivery)))) == 1
 
     clock["value"] += timedelta(days=1)
-    await add(harness, title="Разработчик Go", category="it", created_at=clock["value"])
+    await add(harness, title="Шеф-повар", category="hospitality", created_at=clock["value"])
     bot.sent.clear()
     async with harness.sessionmaker() as session:
         assert await digest.send_digest(session, bot, harness.config, ALICE.id) == 1
     texts = joined([m for m in bot.sent if isinstance(m, SendMessage)])
-    assert "Разработчик Go" in texts and "Разработчик Python" not in texts, "без повторов"
+    assert "Шеф-повар" in texts and "Повар-универсал" not in texts, "без повторов"
 
 
 async def test_digest_limit_after_trial(harness, clock):

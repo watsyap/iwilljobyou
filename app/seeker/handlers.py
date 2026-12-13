@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin.views import send_admin_menu
 from app.core.config import Config
-from app.core.handlers import cmd_myid
+from app.core.handlers import PROFANE, cmd_myid, profanity_reply
 from app.core.models import BotKind, CVFile, Seeker, Vacancy, utcnow
 from app.core.repo import seeker as repo
 from app.core.utils import display_name, fmt_date, fmt_dt
@@ -93,7 +93,7 @@ async def cmd_start(
     await show_home(message, is_admin)
     # Новичку (и тем, кто зарегистрировался до появления фильтров) — короткая анкета
     if not is_admin and db_user.onboarded_at is None:
-        await filters.start_wizard(message, state, db_user, config)
+        await filters.start_wizard(message, state, db_user, config, session)
 
 
 async def cancel(message: Message, state: FSMContext) -> None:
@@ -683,6 +683,7 @@ def make_router() -> Router:
     m(F.text == BTN_CONTACTS)(contacts_menu)
     m(F.text == BTN_APPLICATIONS)(applications)
     m(F.text == BTN_ABOUT)(about)
+    m(PROFANE)(profanity_reply)
     filters.register(router)
 
     m(CVUpload.waiting, F.document)(cv_received)

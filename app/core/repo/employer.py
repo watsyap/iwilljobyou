@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.models import Application, Employer, Seeker, Vacancy, utcnow
 from app.pipeline import geo
 from app.pipeline.schema import VacancyCard
+from app.seeker import spheres
 
 STATUS_TITLES = {
     "draft": "📝 черновик",
@@ -46,6 +47,7 @@ async def create_draft(session: AsyncSession, employer: Employer, card: VacancyC
         idx=0,
         **data,
     )
+    vacancy.sphere_id = spheres.guess_sphere_id(vacancy, await spheres.builtin_patterns(session))
     session.add(vacancy)
     await session.flush()
     return vacancy

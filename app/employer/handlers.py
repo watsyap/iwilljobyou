@@ -22,13 +22,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.admin.moderation import moderation_card, moderation_markup
 from app.admin.views import send_admin_menu
 from app.core.config import Config
-from app.core.handlers import cmd_myid
-from app.core.models import BotKind, Employer, Vacancy, utcnow
+from app.core.handlers import PROFANE, cmd_myid, profanity_reply
+from app.core.models import BotKind, Employer, Sphere, Vacancy, utcnow
 from app.core.repo import employer as repo
 from app.core.utils import fmt_date
-from app.core.vacancy_text import CATEGORY_TITLES, full
+from app.core.vacancy_text import full
 from app.employer import channel
 from app.seeker import contacts as seeker_contacts
+from app.seeker import spheres
 from app.employer.parse import MIN_TEXT, parse_vacancy
 from app.seeker.filters import FORMAT_TITLES, parse_salary
 
@@ -299,7 +300,7 @@ async def close(
         await callback.answer("Вакансия не опубликована", show_alert=True)
         return
     vacancy.status = "closed"
-    await channel.mark_closed(bot, config, vacancy)
+    await channel.mark_closed(bot, config, vacancy, await spheres.title_of(session, vacancy.sphere_id))
     await callback.message.edit_reply_markup(reply_markup=None)
     await callback.message.answer("🔒 Вакансия закрыта: она больше не показывается соискателям.")
     await callback.answer()
@@ -328,11 +329,11 @@ async def edit_field(
     field = callback_data.arg
     await callback.answer()
     if field == "format":
-        buttons = [_btn(title, "set", vacancy.id, f"format:{key}") for key, title in FORMAT_TITLES.items()]
+        buttons = [_btn(title, "set", vacancy.id, f"format={key}") for key, title in FORMAT_TITLES.items()]
         await callback.message.answer("Формат работы:", reply_markup=_inline(buttons))
         return
     if field == "category":
-        buttons = [_btn(title, "set", vacancy.id, f"category:{key}") for key, title in CATEGORY_TITLES.items()]
+        buttons = [_btn(x.title, "set", vacancy.id, f"sphere={x.id}") for x in await spheres.visible(session)]
         rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
         await callback.message.answer("Сфера:", reply_markup=_inline(*rows))
         return
@@ -376,11 +377,16 @@ async def set_choice(callback: CallbackQuery, callback_data: EmpCb, session: Asy
     if vacancy is None or vacancy.status not in ("draft", "rejected"):
         await callback.answer("Эту вакансию уже нельзя изменить", show_alert=True)
         return
-    field, _, value = callback_data.arg.partition(":")
+    # «:» — разделитель callback_data в aiogram, поэтому поле и значение через «=»
+    field, _, value = callback_data.arg.partition("=")
     if field == "format" and value in FORMAT_TITLES:
         vacancy.work_format = value
-    elif field == "category" and value in CATEGORY_TITLES:
-        vacancy.category = value
+    elif field == "sphere" and value.isdigit():
+        sphere = await session.get(Sphere, int(value))
+        if sphere is None or sphere.hidden:
+            await callback.answer("Этой сферы больше нет", show_alert=True)
+            return
+        vacancy.sphere_id = sphere.id
     await callback.message.edit_text("Сохранил.")
     await callback.message.answer(full(vacancy), reply_markup=draft_markup(vacancy), disable_web_page_preview=True)
     await callback.answer()
@@ -527,6 +533,7 @@ def make_router() -> Router:
     m(F.text == BTN_RESPONSES)(responses)
     m(F.text == BTN_COMPANY)(company)
     m(F.text == BTN_ABOUT)(about)
+    m(PROFANE)(profanity_reply)
 
     m(Reg.company, F.text)(reg_company)
     m(Reg.contact_name, F.text)(reg_contact_name)

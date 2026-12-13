@@ -1,0 +1,60 @@
+{
+  "_comment": "Встроенные сферы фильтра соискателя. terms ищутся в названии вакансии: латиница — целым словом, кириллица — по началу слова. Сфера ships подходит любой вакансии на судне. После правки: python -m app.tools.spheres sync",
+  "spheres": [
+    {"key": "kitchen", "title": "Кухня и питание", "positions": [
+      {"title": "Повар", "terms": ["повар", "cook", "commis", "chef de partie", "line cook"]},
+      {"title": "Шеф-повар", "terms": ["шеф-повар", "шеф повар", "head chef", "executive chef", "chef de cuisine", "chef"]},
+      {"title": "Су-шеф", "terms": ["су-шеф", "су шеф", "sous chef", "sous-chef"]},
+      {"title": "Кондитер", "terms": ["кондитер", "pastry", "patissier", "confectioner"]},
+      {"title": "Пекарь", "terms": ["пекар", "baker", "bakery"]},
+      {"title": "Сушист", "terms": ["сушист", "суши", "sushi"]},
+      {"title": "Пиццамейкер", "terms": ["пиццамейкер", "пиццайоло", "пицц", "pizza", "pizzaiolo"]},
+      {"title": "Заготовщик", "terms": ["заготовщ", "prep cook", "kitchen helper"]},
+      {"title": "Посудомойщик / кухонный работник", "terms": ["посудомо", "кухонн", "кухон", "работник кухни", "dishwasher", "kitchen porter", "kitchen steward", "kitchen hand"]},
+      {"title": "Мясник / обвальщик", "terms": ["мясник", "обвальщ", "butcher"]},
+      {"title": "Технолог общепита", "terms": ["технолог общепит", "технолог кухни", "технолог ресторан", "culinary", "food production"]}
+    ]},
+    {"key": "quality", "title": "Качество и пищевая безопасность", "positions": [
+      {"title": "Технолог пищевого производства", "terms": ["технолог пищев", "технолог производств", "food technologist"]},
+      {"title": "Специалист по качеству (QA/QC)", "terms": ["контролер качеств", "специалист по качеств", "инженер по качеств", "менеджер по качеств", "quality control", "quality inspector", "qc"]},
+      {"title": "Специалист HACCP / пищевая безопасность", "terms": ["haccp", "пищевой безопасност", "food safety", "hygiene"]},
+      {"title": "Лаборант", "terms": ["лаборант", "lab technician", "laboratory"]},
+      {"title": "Микробиолог", "terms": ["микробиолог", "microbiologist"]},
+      {"title": "Санитарный инспектор", "terms": ["санитарн", "sanitarian", "sanitation"]}
+    ]},
+    {"key": "service", "title": "Сервис и гостиницы", "positions": [
+      {"title": "Официант", "terms": ["официант", "waiter", "waitress", "food runner"]},
+      {"title": "Бармен", "terms": ["бармен", "bartender", "barman", "mixologist"]},
+      {"title": "Бариста", "terms": ["бариста", "barista"]},
+      {"title": "Хостес", "terms": ["хостес", "hostess"]},
+      {"title": "Администратор ресторана", "terms": ["администратор ресторан", "администратор зала", "менеджер ресторан", "управляющий ресторан", "restaurant manager", "restaurant supervisor"]},
+      {"title": "Горничная", "terms": ["горничн", "housekeeper", "housekeeping", "room attendant"]},
+      {"title": "Портье / ресепшн", "terms": ["портье", "ресепшн", "ресепшен", "администратор гостиниц", "администратор отел", "receptionist", "front desk", "front office"]},
+      {"title": "Консьерж", "terms": ["консьерж", "concierge", "bellboy", "bellman"]},
+      {"title": "Менеджер отеля", "terms": ["менеджер отел", "управляющий отел", "hotel manager", "guest relations", "guest service"]},
+      {"title": "Сомелье", "terms": ["сомелье", "sommelier"]}
+    ]},
+    {"key": "logistics", "title": "Логистика и склад", "positions": [
+      {"title": "Кладовщик", "terms": ["кладовщ", "storekeeper", "store keeper"]},
+      {"title": "Комплектовщик / сборщик заказов", "terms": ["комплектовщ", "сборщик заказ", "picker", "packer", "order picker"]},
+      {"title": "Грузчик", "terms": ["грузчик", "loader"]},
+      {"title": "Работник склада", "terms": ["склад", "warehouse"]},
+      {"title": "Водитель", "terms": ["водител", "driver"]},
+      {"title": "Водитель погрузчика", "terms": ["погрузчик", "водитель погрузчика", "forklift"]},
+      {"title": "Курьер", "terms": ["курьер", "courier", "delivery"]},
+      {"title": "Экспедитор", "terms": ["экспедитор"]},
+      {"title": "Логист", "terms": ["логист", "logistics", "dispatcher", "supply chain"]},
+      {"title": "Закупщик / снабженец", "terms": ["закупщ", "снабжен", "procurement", "buyer", "purchasing"]}
+    ]},
+    {"key": "ships", "title": "Суда и лайнеры", "positions": [
+      {"title": "Повар на судне", "terms": ["повар", "кок", "cook", "chef", "commis", "galley"]},
+      {"title": "Каютный стюард", "terms": ["стюард", "cabin steward", "stateroom", "cabin attendant"]},
+      {"title": "Официант на лайнере", "terms": ["официант", "waiter", "waitress", "assistant waiter"]},
+      {"title": "Бармен на лайнере", "terms": ["бармен", "bartender", "bar waiter", "bar server"]},
+      {"title": "Горничная / housekeeping", "terms": ["горничн", "housekeeping", "housekeeper", "laundry"]},
+      {"title": "Матрос", "terms": ["матрос", "боцман", "deckhand", "able seaman", "ordinary seaman", "bosun", "ab"]},
+      {"title": "Моторист", "terms": ["моторист", "oiler", "motorman", "wiper", "engine rating"]},
+      {"title": "Аниматор", "terms": ["аниматор", "entertainment", "animator", "dj"]}
+    ]}
+  ]
+}

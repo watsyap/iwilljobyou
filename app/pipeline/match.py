@@ -1,16 +1,19 @@
 """Подбор вакансий под фильтры соискателя.
 
-Сфера, уровень и даты фильтруются в SQL. Город, формат, зарплата и ключевые слова — в Python:
+Уровень и даты фильтруются в SQL. Сфера и должности (app/seeker/spheres.py), город, формат, зарплата и
+ключевые слова — в Python:
 SQLite не умеет сравнивать кириллицу без учёта регистра, а кандидатов немного.
 Правило: если про вакансию чего-то не известно (нет зарплаты, грейда), она не отсеивается.
 """
 
+import re
 from datetime import datetime
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models import Application, Delivery, Seeker, Vacancy, utcnow
+from app.seeker import spheres
 
 # Сколько свежих вакансий просматривать за раз, прежде чем фильтровать в Python
 SCAN_LIMIT = 500
@@ -44,6 +47,11 @@ def norm_currency(currency: str | None) -> str | None:
     return CURRENCY_ALIASES.get(value, value)
 
 
+def split_cities(text: str | None) -> list[str]:
+    """«Москва, Казань; Тбилиси» → ["Москва", "Казань", "Тбилиси"]."""
+    return [c.strip() for c in re.split(r"[,;\n]+", text or "") if c.strip()]
+
+
 def place_ok(v: Vacancy, formats: list[str] | None, city: str | None) -> bool:
     formats = set(formats or [])
     if v.work_format == "remote":
@@ -55,7 +63,7 @@ def place_ok(v: Vacancy, formats: list[str] | None, city: str | None) -> bool:
         if v.work_format == "unknown" and formats == {"remote"}:
             return False
     if city:
-        return bool(v.city) and norm_city(v.city) == norm_city(city)
+        return bool(v.city) and norm_city(v.city) in {norm_city(c) for c in split_cities(city)}
     return True
 
 
@@ -83,9 +91,10 @@ def keywords_ok(v: Vacancy, keywords: list[str] | None) -> bool:
     return any(kw.casefold() in haystack for kw in keywords)
 
 
-def matches(v: Vacancy, seeker: Seeker) -> bool:
+def matches(v: Vacancy, seeker: Seeker, matcher: spheres.Matcher | None = None) -> bool:
     return (
-        place_ok(v, seeker.work_formats, seeker.city)
+        (matcher is None or matcher.ok(v))
+        and place_ok(v, seeker.work_formats, seeker.city)
         and salary_ok(v, seeker.salary_min, seeker.salary_currency)
         and keywords_ok(v, seeker.keywords)
     )
@@ -93,7 +102,10 @@ def matches(v: Vacancy, seeker: Seeker) -> bool:
 
 def has_filters(seeker: Seeker) -> bool:
     return any(
-        (seeker.categories, seeker.work_formats, seeker.city, seeker.salary_min, seeker.seniorities, seeker.keywords)
+        (
+            seeker.spheres, seeker.positions, seeker.work_formats, seeker.city,
+            seeker.salary_min, seeker.seniorities, seeker.keywords,
+        )
     )
 
 
@@ -121,8 +133,6 @@ async def matching(
             )
         ),
     )
-    if seeker.categories:
-        query = query.where(Vacancy.category.in_(seeker.categories))
     if seeker.seniorities:
         query = query.where(or_(Vacancy.seniority.in_(seeker.seniorities), Vacancy.seniority == "unknown"))
     if since is not None:
@@ -132,5 +142,6 @@ async def matching(
             Vacancy.id.not_in(select(Delivery.vacancy_id).where(Delivery.seeker_id == seeker.tg_id))
         )
     query = query.order_by(Vacancy.posted_at.desc(), Vacancy.id.desc()).limit(SCAN_LIMIT)
-    found = [v for v in await session.scalars(query) if matches(v, seeker)]
+    matcher = spheres.build_matcher(seeker, await spheres.by_ids(session, seeker.spheres))
+    found = [v for v in await session.scalars(query) if matches(v, seeker, matcher)]
     return found[offset:offset + limit]

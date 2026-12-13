@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.models import RawPost, Source, Vacancy, utcnow
 from app.pipeline import geo
 from app.pipeline.schema import PostAnalysis
+from app.seeker import spheres
 
 log = logging.getLogger(__name__)
 
@@ -141,8 +142,8 @@ async def analyze(client: anthropic.AsyncAnthropic, model: str, user_message: st
     return response.parsed_output, response.usage
 
 
-def _vacancy_rows(post: RawPost, analysis: PostAnalysis) -> list[Vacancy]:
-    return [
+def _vacancy_rows(post: RawPost, analysis: PostAnalysis, patterns: list) -> list[Vacancy]:
+    rows = [
         Vacancy(
             raw_post_id=post.id,
             idx=idx,
@@ -153,6 +154,9 @@ def _vacancy_rows(post: RawPost, analysis: PostAnalysis) -> list[Vacancy]:
         )
         for idx, card in enumerate(analysis.vacancies)
     ]
+    for vacancy in rows:
+        vacancy.sphere_id = spheres.guess_sphere_id(vacancy, patterns)
+    return rows
 
 
 async def _posts_today(session: AsyncSession) -> int:
@@ -209,6 +213,7 @@ async def run(
     results = await asyncio.gather(*(one(p, s) for p, s in rows), return_exceptions=True)
 
     async with sessionmaker() as session:
+        patterns = await spheres.builtin_patterns(session)
         for (post, _), result in zip(rows, results):
             post = await session.get(RawPost, post.id)
             if isinstance(result, anthropic.AuthenticationError):
@@ -232,7 +237,7 @@ async def run(
                 continue
 
             analysis, usage = result
-            session.add_all(_vacancy_rows(post, analysis))
+            session.add_all(_vacancy_rows(post, analysis, patterns))
             post.status = analysis.post_type
             post.note = analysis.not_vacancy_reason
             post.model = settings.model

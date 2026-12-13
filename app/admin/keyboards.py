@@ -14,6 +14,7 @@ BTN_VACANCIES = "💼 Вакансии"
 BTN_MODERATION = "🗂 Модерация"
 BTN_BROADCAST = "📣 Рассылка"
 BTN_ADMINS = "🛡 Админы"
+BTN_SPHERES = "🧭 Сферы"
 BTN_EXIT = "🚪 Выйти из админки"
 BTN_CANCEL = "❌ Отмена"
 
@@ -35,7 +36,12 @@ def _reply(rows: list[list[str]]) -> ReplyKeyboardMarkup:
 
 def admin_menu(moderation: bool = False) -> ReplyKeyboardMarkup:
     """moderation — кнопка очереди модерации (только в боте работодателей)."""
-    rows = [[BTN_STATS, BTN_USERS], [BTN_SOURCES, BTN_VACANCIES], [BTN_BROADCAST, BTN_ADMINS], [BTN_EXIT]]
+    rows = [
+        [BTN_STATS, BTN_USERS],
+        [BTN_SOURCES, BTN_VACANCIES],
+        [BTN_SPHERES, BTN_BROADCAST],
+        [BTN_ADMINS, BTN_EXIT],
+    ]
     if moderation:
         rows.insert(0, [BTN_MODERATION])
     return _reply(rows)

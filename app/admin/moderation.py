@@ -19,6 +19,7 @@ from app.core.repo import employer as repo
 from app.core.utils import fmt_date
 from app.core.vacancy_text import full
 from app.employer import channel
+from app.seeker import spheres
 
 log = logging.getLogger(__name__)
 
@@ -114,7 +115,9 @@ def make_moderation_router() -> Router:
         if vacancy is None:
             return
         repo.publish(vacancy, callback.from_user.id, config.vacancy_days)
-        vacancy.channel_message_id = await channel.publish(bot, config, vacancy)
+        vacancy.channel_message_id = await channel.publish(
+            bot, config, vacancy, await spheres.title_of(session, vacancy.sphere_id)
+        )
         await session.commit()
         log.info("Админ %s опубликовал вакансию %s", callback.from_user.id, vacancy.id)
 

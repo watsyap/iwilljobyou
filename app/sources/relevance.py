@@ -18,8 +18,12 @@ def title_filters() -> dict[str, list[str]]:
     return json.loads(CATALOG_PATH.read_text(encoding="utf-8")).get("title_filters", {})
 
 
+def normalize(text: str | None) -> str:
+    return (text or "").casefold().replace("ё", "е")
+
+
 def _pattern(keyword: str) -> str:
-    kw = re.escape(keyword.casefold())
+    kw = re.escape(normalize(keyword))
     # Латиница — целым словом (допускаем множественное число), кириллица — по началу слова: «повар» → «повара»
     if keyword.isascii():
         return rf"(?<![a-z0-9]){kw}s?(?![a-z0-9])"
@@ -34,6 +38,12 @@ def _compiled(name: str) -> re.Pattern | None:
     return re.compile("|".join(_pattern(k) for k in keywords))
 
 
+def compile_terms(terms: list[str]) -> re.Pattern | None:
+    """Шаблон по списку терминов (то же правило, что у словарей профессий). Искать в normalize(текст)."""
+    terms = [t for t in (t.strip() for t in terms) if t]
+    return re.compile("|".join(_pattern(t) for t in terms)) if terms else None
+
+
 def make_check(params: dict) -> TitleCheck | None:
     """Проверка названия по params["title_filter"] (имя словаря) или params["title_keywords"] (список)."""
     keywords = params.get("title_keywords")
@@ -45,4 +55,4 @@ def make_check(params: dict) -> TitleCheck | None:
             raise KeyError(f"нет словаря профессий {params['title_filter']!r} в каталоге")
     else:
         return None
-    return lambda title: bool(pattern.search((title or "").casefold()))
+    return lambda title: bool(pattern.search(normalize(title)))

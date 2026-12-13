@@ -83,6 +83,12 @@ class Seeker(UserMixin, Base):
     salary_currency: Mapped[str | None] = mapped_column(String(8))
     seniorities: Mapped[list[str] | None] = mapped_column(JSON, default=list)
     keywords: Mapped[list[str] | None] = mapped_column(JSON, default=list)
+    # Сферы (id из spheres) и должности [{"title", "terms"}]; categories — старый фильтр, больше не используется
+    spheres: Mapped[list[int] | None] = mapped_column(JSON, default=list)
+    positions: Mapped[list[dict] | None] = mapped_column(JSON, default=list)
+    # Проверки своих сфер и должностей через Claude за день (дата ГГГГ-ММ-ДД) — лимит от перебора
+    ai_checks_date: Mapped[str | None] = mapped_column(String(10))
+    ai_checks_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # Час ежедневной подборки по часовому поясу сервиса; None — подборка выключена
     digest_hour: Mapped[int | None] = mapped_column(Integer, default=10, server_default="10")
     last_digest_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
@@ -233,6 +239,8 @@ class Vacancy(Base):
     on_ship: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     visa: Mapped[str] = mapped_column(String(20), default="unknown", server_default="unknown")
     geo_ok: Mapped[bool | None] = mapped_column(Boolean, index=True)
+    # Сфера: у вакансий работодателя — выбранная им, у остальных — по названию (app/seeker/spheres.py)
+    sphere_id: Mapped[int | None] = mapped_column(ForeignKey("spheres.id", ondelete="SET NULL"), index=True)
     work_format: Mapped[str] = mapped_column(String(16))
     geo_restrictions: Mapped[str | None] = mapped_column(Text)
     employment_type: Mapped[str] = mapped_column(String(16))
@@ -314,6 +322,25 @@ class Delivery(Base):
     seeker_id: Mapped[int] = mapped_column(ForeignKey("seekers.tg_id", ondelete="CASCADE"), index=True)
     vacancy_id: Mapped[int] = mapped_column(ForeignKey("vacancies.id", ondelete="CASCADE"), index=True)
     sent_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class Sphere(Base):
+    """Сфера работы для фильтра соискателя и вакансий работодателя.
+
+    Встроенные — из config/spheres.json (key), свои добавляют соискатели (key пустой).
+    positions: [{"title": "Повар", "terms": ["повар", "cook", "chef"]}] — термины ищутся в названии вакансии.
+    """
+
+    __tablename__ = "spheres"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    key: Mapped[str | None] = mapped_column(String(32), unique=True)
+    title: Mapped[str] = mapped_column(String(128), unique=True)
+    positions: Mapped[list[dict]] = mapped_column(JSON, default=list)
+    builtin: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    hidden: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    created_by: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
 class AiJob(Base):
