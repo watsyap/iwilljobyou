@@ -313,6 +313,7 @@ def make_sources_router(kind: BotKind) -> Router:
             f"Склеено дублей: {data['duplicates']}",
             f"Ждут разбора: {data['pending']} · не вакансии: {data['not_vacancy']} · ошибок: {data['errors']}",
             f"Разобрано за 24 ч: {data['parsed_1d']} постов, ${data['cost_1d']:.2f}",
+            f"Адаптаций CV за 24 ч: {data['ai_jobs_1d']}, ${data['ai_cost_1d']:.2f}",
         ]
         if data["by_category"]:
             cats = ", ".join(f"{CATEGORY_TITLES.get(c, c)} {n}" for c, n in data["by_category"])

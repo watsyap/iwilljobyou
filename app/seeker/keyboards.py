@@ -42,6 +42,7 @@ def cancel_menu() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=BTN_CANCEL)]], resize_keyboard=True)
 
 
-def vacancy_markup(vacancy_id: int) -> InlineKeyboardMarkup:
+def vacancy_markup(vacancy_id: int, applied: bool = False) -> InlineKeyboardMarkup:
     """Кнопки под карточкой вакансии в ленте и подборке."""
-    return inline([btn("✅ Откликнуться", "apply", vacancy_id)])
+    first = btn("✓ Отклик сохранён", "noop") if applied else btn("✅ Откликнуться", "apply", vacancy_id)
+    return inline([first], [btn("✨ CV и письмо под вакансию", "tailor", vacancy_id)])

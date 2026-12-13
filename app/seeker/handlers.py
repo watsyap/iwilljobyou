@@ -17,6 +17,8 @@ from app.core.models import BotKind, CVFile, Seeker, Vacancy, utcnow
 from app.core.repo import seeker as repo
 from app.core.utils import display_name, fmt_date, fmt_dt
 from app.core.vacancy_text import full, how_to_apply
+from app.jobs import cv as cv_jobs
+from app.jobs import kick
 from app.pipeline import match
 from app.seeker import filters
 from app.seeker.keyboards import (
@@ -350,7 +352,7 @@ async def apply(
         await callback.answer("Ты уже откликался на эту вакансию", show_alert=True)
         return
     log.info("Соискатель %s откликнулся на вакансию %s", db_user.tg_id, vacancy.id)
-    await callback.message.edit_reply_markup(reply_markup=inline([btn("✓ Отклик сохранён", "noop")]))
+    await callback.message.edit_reply_markup(reply_markup=vacancy_markup(vacancy.id, applied=True))
     text = f"✅ Отклик на «{escape(vacancy.title)}» сохранён в «{BTN_APPLICATIONS}»."
     contacts = how_to_apply(vacancy)
     if contacts:
@@ -359,6 +361,45 @@ async def apply(
         text += f"\n\n💡 Загрузи резюме в «{BTN_CV}», чтобы оно было под рукой."
     await callback.message.answer(text, disable_web_page_preview=True)
     await callback.answer()
+
+
+async def tailor_request(
+    callback: CallbackQuery,
+    callback_data: SeekerCb,
+    state: FSMContext,
+    session: AsyncSession,
+    db_user: Seeker,
+    config: Config,
+    admin_candidate: bool,
+) -> None:
+    vacancy = await session.get(Vacancy, callback_data.id)
+    if vacancy is None:
+        await callback.answer("Эта вакансия уже недоступна", show_alert=True)
+        return
+    cv = await repo.current_cv(session, db_user.tg_id)
+    if cv is None:
+        await callback.answer()
+        await callback.message.answer("Сначала загрузи своё резюме — я подгоню его под эту вакансию.")
+        await ask_cv(callback.message, state)
+        return
+    if await cv_jobs.in_progress(session, db_user.tg_id, vacancy.id):
+        await callback.answer("Уже готовлю CV под эту вакансию, скоро пришлю", show_alert=True)
+        return
+    limit = config.cv_tailor_daily_limit
+    if not admin_candidate and limit and await cv_jobs.used_today(session, db_user.tg_id, config) >= limit:
+        await callback.answer(f"Сегодня уже {limit} адаптации — это лимит на день. Завтра можно снова.", show_alert=True)
+        return
+
+    await cv_jobs.request(session, db_user.tg_id, vacancy.id, cv.id)
+    # Коммитим до запуска тика, иначе он может не увидеть задачу
+    await session.commit()
+    log.info("Соискатель %s заказал адаптацию CV под вакансию %s", db_user.tg_id, vacancy.id)
+    first = " Первый раз чуть дольше: сначала разберу твоё резюме." if cv.profile is None else ""
+    await callback.message.answer(
+        f"⏳ Готовлю CV и сопроводительное письмо под «{escape(vacancy.title)}». Обычно это 1–2 минуты.{first}"
+    )
+    await callback.answer()
+    await kick.kick_tick()
 
 
 async def noop(callback: CallbackQuery) -> None:
@@ -451,6 +492,7 @@ def make_router() -> Router:
     cb(SeekerCb.filter(F.action == "apply"))(apply)
     cb(SeekerCb.filter(F.action == "apps"))(applications_more)
     cb(filters.FilterCb.filter(F.action == "show"))(show_matching)
+    cb(SeekerCb.filter(F.action == "tailor"))(tailor_request)
     cb(SeekerCb.filter(F.action == "noop"))(noop)
 
     # Последним: ловит любое сообщение

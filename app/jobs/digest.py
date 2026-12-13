@@ -1,7 +1,7 @@
 """Ежедневная подборка вакансий по фильтрам соискателя."""
 
 import logging
-from datetime import datetime, time, timedelta
+from datetime import timedelta
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError, TelegramForbiddenError
@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Config
 from app.core.models import Delivery, Seeker, utcnow
+from app.core.utils import local_day_start
 from app.core.vacancy_text import full
 from app.pipeline import match
 from app.pipeline.collect import ensure_task
@@ -26,16 +27,11 @@ DIGEST_CARDS = 10
 FIRST_DIGEST_DAYS = 3
 
 
-def _today_start_utc(config: Config, now: datetime) -> datetime:
-    local = now.astimezone(config.tz)
-    return datetime.combine(local.date(), time.min, tzinfo=config.tz)
-
-
 async def schedule_digests(session: AsyncSession, config: Config) -> int:
     """Ставит задачу подборки тем, у кого наступил выбранный час и сегодня подборки ещё не было."""
     now = utcnow()
     hour = now.astimezone(config.tz).hour
-    today = _today_start_utc(config, now)
+    today = local_day_start(config.tz, now)
     due = await session.scalars(
         select(Seeker.tg_id).where(
             Seeker.digest_hour.is_not(None),
@@ -61,7 +57,7 @@ async def send_digest(session: AsyncSession, bot: Bot, config: Config, seeker_id
         or seeker.digest_hour is None
         or seeker.deleted_at
         or seeker.blocked_at
-        or (seeker.last_digest_at and seeker.last_digest_at >= _today_start_utc(config, now))
+        or (seeker.last_digest_at and seeker.last_digest_at >= local_day_start(config.tz, now))
     ):
         return 0
 

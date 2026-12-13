@@ -3,7 +3,7 @@ from datetime import timedelta
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.models import RawPost, Vacancy, utcnow
+from app.core.models import AiJob, RawPost, Vacancy, utcnow
 
 
 async def stats(session: AsyncSession) -> dict:
@@ -33,6 +33,10 @@ async def stats(session: AsyncSession) -> dict:
             select(func.coalesce(func.sum(RawPost.cost_usd), 0.0)).where(RawPost.normalized_at >= day_ago)
         ),
         "by_category": by_category,
+        "ai_jobs_1d": await count(AiJob, AiJob.created_at >= day_ago, AiJob.status == "done"),
+        "ai_cost_1d": await session.scalar(
+            select(func.coalesce(func.sum(AiJob.cost_usd), 0.0)).where(AiJob.created_at >= day_ago)
+        ),
     }
 
 

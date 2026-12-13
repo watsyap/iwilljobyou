@@ -17,7 +17,7 @@ from app.core.config import Config
 from app.core.models import MODEL_BY_KIND, BotKind, utcnow
 from app.core.repo import kv, tasks, users
 from app.factory import bot_tokens, make_bot
-from app.jobs import digest
+from app.jobs import cv, digest
 from app.pipeline import collect, dedup, normalize
 
 log = logging.getLogger(__name__)
@@ -96,6 +96,11 @@ async def handle_digest(ctx: Context, payload: dict[str, Any]) -> None:
     log.info("Подборка для %s: %s вакансий", payload["seeker_id"], count)
 
 
+async def handle_tailor(ctx: Context, payload: dict[str, Any]) -> None:
+    async with ctx.sessionmaker() as session:
+        await cv.run(session, ctx.bot(BotKind.SEEKER), ctx.claude, payload["job_id"])
+
+
 async def handle_broadcast(ctx: Context, payload: dict[str, Any]) -> None:
     """Рассылка порциями: следующая порция — отдельная задача, чтобы не упереться в лимит времени."""
     kind = BotKind(payload["bot_kind"])
@@ -129,6 +134,7 @@ HANDLERS: dict[str, Handler] = {
     collect.NORMALIZE: handle_normalize,
     BROADCAST: handle_broadcast,
     digest.DIGEST: handle_digest,
+    cv.TAILOR: handle_tailor,
 }
 
 

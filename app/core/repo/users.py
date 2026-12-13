@@ -5,7 +5,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.models import Application, CVFile, Delivery, Seeker, UserModel, utcnow
+from app.core.models import AiJob, Application, CVFile, Delivery, Seeker, UserModel, utcnow
 
 
 async def touch(session: AsyncSession, model: UserModel, tg_user: TgUser, trial_days: int):
@@ -64,7 +64,7 @@ async def set_blocked(session: AsyncSession, model: UserModel, tg_id: int, admin
 
 
 async def wipe(session: AsyncSession, model: UserModel, tg_id: int):
-    """Стирает личные данные, фильтры, CV, отклики и историю подборок. Блокировка и дата пробного периода сохраняются."""
+    """Стирает личные данные, фильтры, CV, отклики, адаптации и историю подборок. Блокировка и дата пробного периода сохраняются."""
     user = await session.get(model, tg_id)
     if user is None:
         return None
@@ -78,6 +78,7 @@ async def wipe(session: AsyncSession, model: UserModel, tg_id: int):
         user.city, user.salary_min, user.salary_currency = None, None, None
         await session.execute(delete(CVFile).where(CVFile.seeker_id == tg_id))
         await session.execute(delete(Delivery).where(Delivery.seeker_id == tg_id))
+        await session.execute(delete(AiJob).where(AiJob.seeker_id == tg_id))
         await session.execute(delete(Application).where(Application.seeker_id == tg_id))
     return user
 

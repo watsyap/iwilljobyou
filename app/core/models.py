@@ -235,6 +235,8 @@ class CVFile(Base):
     file_size: Mapped[int | None] = mapped_column(Integer)
     uploaded_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     is_current: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    # Структурированное резюме, извлечённое Claude из файла: распознаём один раз на файл
+    profile: Mapped[dict[str, Any] | None] = mapped_column(JSON)
 
 
 class Application(Base):
@@ -275,3 +277,25 @@ class Delivery(Base):
     seeker_id: Mapped[int] = mapped_column(ForeignKey("seekers.tg_id", ondelete="CASCADE"), index=True)
     vacancy_id: Mapped[int] = mapped_column(ForeignKey("vacancies.id", ondelete="CASCADE"), index=True)
     sent_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class AiJob(Base):
+    """Адаптация CV и письма под вакансию. По этим записям считаются дневной лимит и расход."""
+
+    __tablename__ = "ai_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    seeker_id: Mapped[int] = mapped_column(ForeignKey("seekers.tg_id", ondelete="CASCADE"), index=True)
+    vacancy_id: Mapped[int | None] = mapped_column(ForeignKey("vacancies.id", ondelete="SET NULL"))
+    cv_file_id: Mapped[int | None] = mapped_column(ForeignKey("cv_files.id", ondelete="SET NULL"))
+    kind: Mapped[str] = mapped_column(String(32), default="tailor_cv")
+    # pending → running → done | failed
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    model: Mapped[str | None] = mapped_column(String(64))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
