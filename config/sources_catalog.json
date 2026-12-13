@@ -222,6 +222,32 @@
     {"key": "telegram_client", "name": "Telegram (официальный клиент)", "type": "telegram_client", "url": "mtproto://",
      "company_id": null, "params": {"channels": []}, "title_filter": "food_hospitality_logistics", "enabled": false,
      "experimental": true, "status": "needs_config",
-     "note": "Нужен служебный Telegram-аккаунт и список каналов от владельца. Публичные каналы уже подключаются в админке через веб-превью t.me/s/."}
+     "note": "Нужен служебный Telegram-аккаунт и список каналов от владельца. Публичные каналы уже подключаются в админке через веб-превью t.me/s/."},
+
+    {"key": "msc_cruises", "name": "MSC Cruises (экипаж)", "type": "jsonld",
+     "url": "https://careers.msccruises.com/gb/en/sitemap.xml", "company_id": null,
+     "params": {"list_urls": ["https://careers.msccruises.com/gb/en/sitemap.xml"], "link_pattern": "^https://careers\\.msccruises\\.com/gb/en/job/\\d+/"},
+     "title_filter": "food_hospitality_logistics", "interval_minutes": 360, "enabled": true, "experimental": true,
+     "note": "Phenom: карта сайта (robots.txt разрешает) и страницы /job/ с JSON-LD JobPosting. Есть вакансии на судах (камбуз, рестораны, бары) и в офисах."},
+
+    {"key": "explora_journeys", "name": "Explora Journeys (экипаж)", "type": "html",
+     "url": "https://careers.msccruises.com/explorajourneys/gb/en/onboard-roles", "company_id": null, "params": {},
+     "title_filter": "food_hospitality_logistics", "enabled": false, "experimental": true, "status": "needs_config",
+     "note": "В карте сайта только страницы категорий, отдельных вакансий нет; поиск — скриптом. Нужен отдельный адаптер."},
+
+    {"key": "carnival_ships", "name": "Carnival Cruise Line (экипаж)", "type": "html",
+     "url": "https://shipjobs.carnival.com/search", "company_id": null, "params": {},
+     "title_filter": "food_hospitality_logistics", "enabled": false, "experimental": true, "status": "blocked",
+     "note": "По правилам бота не подключаем: Carnival требует визу C1/D от всех, кроме граждан США и Канады (shipjobs.carnival.com/recruitment-process)."},
+
+    {"key": "royal_caribbean_ships", "name": "Royal Caribbean Group (экипаж)", "type": "html",
+     "url": "https://careers.royalcaribbeangroup.com/ship/", "company_id": null, "params": {},
+     "title_filter": "food_hospitality_logistics", "enabled": false, "experimental": true, "status": "needs_config",
+     "note": "Вакансий на судах на сайте нет: набор экипажа идёт через региональных hiring partners (агентства)."},
+
+    {"key": "disney_cruise_ships", "name": "Disney Cruise Line (экипаж)", "type": "html",
+     "url": "https://www.disneycareers.com/en/disney-cruise-line-job-category-overview", "company_id": null,
+     "params": {}, "title_filter": "food_hospitality_logistics", "enabled": false, "experimental": true,
+     "status": "needs_config", "note": "В карте сайта нет вакансий на судах, поиск /search-jobs/ запрещён robots.txt."}
   ]
 }

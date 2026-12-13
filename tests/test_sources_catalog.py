@@ -406,3 +406,15 @@ async def test_admin_cannot_enable_unchecked(harness):
     assert "после успешной проверки" in joined(sent)
     async with harness.sessionmaker() as session:
         assert not (await session.get(Source, ids["exp_src"])).enabled
+
+
+def test_posting_with_escaped_html_and_empty_address():
+    posting = {
+        "title": "Junior Sous Chef",
+        "description": "&lt;div&gt;&lt;b&gt;Your Purpose&lt;/b&gt; Run the galley.&lt;/div&gt;",
+        "hiringOrganization": {"name": "MSC Cruises"},
+        "jobLocation": {"address": {"addressLocality": "", "addressCountry": " "}},
+    }
+    item = jsonld.posting_item(posting, "https://careers.msccruises.com/gb/en/job/1320/Junior-Sous-Chef")
+    assert "<" not in item.text and "Your Purpose" in item.text and "Run the galley." in item.text
+    assert "\n," not in item.text and ", \n" not in item.text

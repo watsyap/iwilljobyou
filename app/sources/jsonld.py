@@ -56,7 +56,8 @@ def _location(posting: dict) -> str | None:
     for place in places:
         address = (place or {}).get("address") or {}
         if isinstance(address, dict):
-            parts.append(", ".join(x for x in (address.get("addressLocality"), address.get("addressCountry")) if isinstance(x, str)))
+            values = (address.get("addressLocality"), address.get("addressCountry"))
+            parts.append(", ".join(x.strip() for x in values if isinstance(x, str) and x.strip()))
     if posting.get("jobLocationType") == "TELECOMMUTE":
         parts.append("Удалённо")
     return "; ".join(p for p in parts if p) or None
@@ -78,6 +79,9 @@ def _salary(posting: dict) -> str | None:
 def posting_item(posting: dict, url: str, fallback_description: str | None = None) -> Item | None:
     title = (posting.get("title") or "").strip()
     description = posting.get("description") or fallback_description or ""
+    if "&lt;" in description and "<" not in description:
+        # Phenom (MSC) кладёт в JSON-LD экранированный HTML
+        description = html_lib.unescape(description)
     if not html_to_text(description).strip():
         return None
     if not title or not description or not url.startswith("https://"):
