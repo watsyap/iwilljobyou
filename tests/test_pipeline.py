@@ -76,7 +76,7 @@ class FakeAdapter(Adapter):
     def describe(self, params):
         return params["url"]
 
-    async def fetch(self, params, limit=None):
+    async def fetch(self, params, limit=None, **_):
         return self.items[:limit] if limit else self.items
 
 

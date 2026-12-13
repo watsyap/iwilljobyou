@@ -76,6 +76,29 @@ cp .env.example .env
   включить и выключить, интервал сбора, «собрать сейчас», удалить вместе с вакансиями.
 - 💼 Вакансии: сколько уникальных вакансий, дублей, ошибок разбора, расход на Claude за сутки, последние 5.
 
+## Каталог источников
+
+Источники из внешних списков описаны в `config/sources_catalog.json` (отдельно от кода): тип, endpoint,
+подтверждённый `company_id`, параметры, словарь профессий (`title_filter`), включать ли после проверки
+(`enabled`), `experimental` и заранее известный статус (`blocked`, `needs_config`) с пояснением.
+
+```
+.venv/bin/python -m app.tools.sources_catalog sync                      # создать/обновить источники в базе
+.venv/bin/python -m app.tools.sources_catalog diagnose --all            # проверить и вывести таблицу
+.venv/bin/python -m app.tools.sources_catalog diagnose --all --enable-ok
+```
+
+`sync` ничего не включает и не трогает включение и интервал, выставленные в админке, и источники,
+добавленные из админки. `--enable-ok` включает только источники, у которых в каталоге `enabled` или
+`experimental` и диагностика `ok`/`empty`. В админке у источника видно статус проверки, есть кнопка
+«🩺 Проверить», а источник без адаптера, с блокировкой или непроверенный экспериментальный включить нельзя.
+
+Адаптеры: Remotive и ATS (Greenhouse, Lever, SmartRecruiters, Workable, Oracle Recruiting) — `app/sources/ats.py`;
+сайты с разметкой JobPosting — `app/sources/jsonld.py` (Calo, Job.am); Jobs.ge — `app/sources/sites/jobs_ge.py`.
+HTML-адаптеры соблюдают robots.txt и Crawl-delay (`app/sources/robots.py`). Для всех источников при сборе:
+фильтр профессий по названию (`app/sources/relevance.py`), для источников каталога — только https-ссылки,
+дедупликация по URL между источниками и не больше 100 новых записей за запуск.
+
 ## Как вакансии попадают в базу
 
 1. worker каждые 5 секунд проверяет, у каких включённых источников подошло время, и ставит задачу сбора.

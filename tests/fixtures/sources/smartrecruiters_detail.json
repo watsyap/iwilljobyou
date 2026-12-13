@@ -1,0 +1,108 @@
+{
+ "id": "744000166824579",
+ "name": "Demi Chef de Partie - Pastry",
+ "uuid": "4b937e6d-981b-46cb-9a3b-c16614b322e3",
+ "jobId": "7af1961d-e2a3-4e77-8af4-a4ceb9a3ce7f",
+ "jobAdId": "a66f1e26-a879-42ce-9d98-05403b2aea20",
+ "defaultJobAd": true,
+ "refNumber": "REF129105B",
+ "company": {
+  "name": "AccorHotel",
+  "identifier": "AccorHotel"
+ },
+ "location": {
+  "city": "Doha",
+  "region": "Doha Municipality",
+  "country": "qa",
+  "remote": false,
+  "hybrid": false,
+  "latitude": "25.2854473",
+  "longitude": "51.53103979999999",
+  "fullLocation": "Doha, Doha Municipality, Qatar"
+ },
+ "customField": [
+  {
+   "fieldId": "6346be5fbb8aa0426a568486",
+   "fieldLabel": "Job-Category",
+   "valueId": "CULINARY",
+   "valueLabel": "Culinary"
+  },
+  {
+   "fieldId": "COUNTRY",
+   "fieldLabel": "Country/Region",
+   "valueId": "qa",
+   "valueLabel": "Qatar"
+  },
+  {
+   "fieldId": "6346bd66bb8aa0426a568485",
+   "fieldLabel": "Region",
+   "valueId": "302be8ba-c124-49e2-b5df-e10ec40b6f1f",
+   "valueLabel": "PM&E"
+  },
+  {
+   "fieldId": "62835a7dcc795c09a7b86121",
+   "fieldLabel": "Brands",
+   "valueId": "2e6f460c-2bfe-4388-bd31-93a3447fff07",
+   "valueLabel": "PULLMAN"
+  },
+  {
+   "fieldId": "6346bef3bb8aa0426a568488",
+   "fieldLabel": "Job Type",
+   "valueId": "0726874d-2e64-4c21-9922-6cb3ef4e89a4",
+   "valueLabel": "Permanent"
+  },
+  {
+   "fieldId": "6346beb28c0cde5825603ed3",
+   "fieldLabel": "Job Schedule",
+   "valueId": "1fc3b8bd-58e7-4fe2-878b-e4d74fdf9de7",
+   "valueLabel": "Full-Time"
+  }
+ ],
+ "releasedDate": "2026-12-13T13:40:21.709Z",
+ "creator": {
+  "name": "",
+  "avatarUrl": ""
+ },
+ "postingUrl": "https://jobs.smartrecruiters.com/AccorHotel/744000166824579-demi-chef-de-partie-pastry",
+ "applyUrl": "https://jobs.smartrecruiters.com/AccorHotel/744000166824579-demi-chef-de-partie-pastry?oga=true",
+ "referralUrl": "https://jobs.smartrecruiters.com/external-referrals/company/AccorHotel/publication/4b937e6d-981b-46cb-9a3b-c16614b322e3?dcr_ci=AccorHotel",
+ "jobAd": {
+  "sections": {
+   "jobDescription": {
+    "title": "Job Description",
+    "text": "<p><strong>What you will be doing:</strong></p><ul><li>Actively share ideas, opinions and suggestions to improve the environment and menus.</li><li>Ensure the consistency in the preparation of all food items for a la carte and/or buffet menus according to property recipes and standards.</li><li>Check the taste, temperature and visual appeal of food items prepared to ensure that the quality and portion are consistent and as per specifications set out.</li><li>Ensure that all safety, health, security and loss control policies and procedures and Government legislation are adhered to</li><li>Communicate effectively with the rest of the team and thrive for guest feedback.</li><li>Conduct regular quality checks on pastry products to uphold the hotel's standards of excellence, presentation, and taste.</li><li>Ensure compliance with food safety regulations, HACCP standards, and sanitation requirements to maintain a clean and safe working environment.</li></ul>"
+   },
+   "qualifications": {
+    "title": "Qualifications",
+    "text": "<p><strong>Your experience and skills include:</strong>&#xa0;&#xa0;&#xa0;&#xa0;&#xa0;&#xa0;</p><ul><li>Fantastic passion for presentation and a meticulous eye for detail.</li><li>Minimum of 1-2 years’ experience in a similar position, preferably in a 5 star hotel.</li><li>Ability to work well under pressure in a fast paced environment.</li><li>Well versed in all aspects of Food Hygiene, HACCP and ISO&#xa0;to ensure safe working practices are followed within the kitchen.&#xa0;&#xa0;&#xa0;&#xa0;</li><li>Strong communication, organisational skills and grooming standards.</li></ul>"
+   },
+   "additionalInformation": {
+    "title": "Additional Information",
+    "text": "<p><strong>Our commitment to Diversity &amp; Inclusion:</strong></p><p>We are an inclusive company and our ambition is to attract, recruit and promote diverse talent.</p><p><strong>Why work for Accor?</strong></p><p>We are far more than a worldwide leader. We welcome you as you are and you can find a job and brand that matches your personality. We support you to grow and learn every day, making sure that work brings purpose to your life, so that during your journey with us, you can continue to explore Accor’s limitless possibilities.</p><p>By joining Accor, every chapter of your story is yours to write and together we can imagine tomorrow's hospitality. Discover the life that awaits you at Accor, visit&#xa0;&#xa0;<a href=\"https://careers.accor.com/\" rel=\"noopener noreferrer\">https://careers.accor.com/</a></p><p>&#xa0;</p><p><strong>Do what you love, care for the world, dare to challenge the status quo! #BELIMITLESS</strong>&#xa0;&#xa0;&#xa0;</p>"
+   }
+  }
+ },
+ "active": true,
+ "visibility": "PUBLIC",
+ "industry": {
+  "id": "hospitality",
+  "label": "Hospitality"
+ },
+ "function": {
+  "id": "customer_service",
+  "label": "Customer Service"
+ },
+ "experienceLevel": {
+  "id": "associate",
+  "label": "Associate"
+ },
+ "typeOfEmployment": {
+  "id": "permanent",
+  "label": "Full-time"
+ },
+ "language": {
+  "code": "en",
+  "label": "English",
+  "labelNative": "English (US)"
+ }
+}

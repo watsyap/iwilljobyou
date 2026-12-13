@@ -16,6 +16,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.sql import false
 
 from app.core.db import Base
 
@@ -159,6 +160,13 @@ class Source(Base):
     last_ok_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     last_new: Mapped[int] = mapped_column(Integer, default=0)
     last_error: Mapped[str | None] = mapped_column(Text)
+    # Источник из каталога sources/catalog.json; добавленные из админки — без ключа
+    catalog_key: Mapped[str | None] = mapped_column(String(64), unique=True)
+    experimental: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # Результат диагностики: untested | ok | empty | error | blocked | needs_config
+    health: Mapped[str] = mapped_column(String(16), default="untested", server_default="untested")
+    health_note: Mapped[str | None] = mapped_column(Text)
+    health_checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class RawPost(Base):

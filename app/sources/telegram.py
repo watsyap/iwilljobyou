@@ -86,7 +86,7 @@ class TelegramAdapter(Adapter):
     def describe(self, params: dict[str, Any]) -> str:
         return f"@{params['channel']}"
 
-    async def fetch(self, params: dict[str, Any], limit: int | None = None) -> list[Item]:
+    async def fetch(self, params: dict[str, Any], limit: int | None = None, **_: Any) -> list[Item]:
         channel = params["channel"]
         items: list[Item] = []
         before = None

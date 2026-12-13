@@ -1,0 +1,274 @@
+{
+ "offset": 0,
+ "limit": 3,
+ "totalFound": 5564,
+ "content": [
+  {
+   "id": "744000166824579",
+   "name": "Demi Chef de Partie - Pastry",
+   "uuid": "4b937e6d-981b-46cb-9a3b-c16614b322e3",
+   "jobAdId": "a66f1e26-a879-42ce-9d98-05403b2aea20",
+   "defaultJobAd": true,
+   "refNumber": "REF129105B",
+   "company": {
+    "identifier": "AccorHotel",
+    "name": "AccorHotel"
+   },
+   "releasedDate": "2026-12-13T13:40:21.709Z",
+   "location": {
+    "city": "Doha",
+    "region": "Doha Municipality",
+    "country": "qa",
+    "remote": false,
+    "hybrid": false,
+    "latitude": "25.2854473",
+    "longitude": "51.53103979999999",
+    "fullLocation": "Doha, Doha Municipality, Qatar"
+   },
+   "industry": {
+    "id": "hospitality",
+    "label": "Hospitality"
+   },
+   "department": {},
+   "function": {
+    "id": "customer_service",
+    "label": "Customer Service"
+   },
+   "typeOfEmployment": {
+    "id": "permanent",
+    "label": "Full-time"
+   },
+   "experienceLevel": {
+    "id": "associate",
+    "label": "Associate"
+   },
+   "customField": [
+    {
+     "fieldId": "6346be5fbb8aa0426a568486",
+     "fieldLabel": "Job-Category",
+     "valueId": "CULINARY",
+     "valueLabel": "Culinary"
+    },
+    {
+     "fieldId": "6346bd66bb8aa0426a568485",
+     "fieldLabel": "Region",
+     "valueId": "302be8ba-c124-49e2-b5df-e10ec40b6f1f",
+     "valueLabel": "PM&E"
+    },
+    {
+     "fieldId": "62835a7dcc795c09a7b86121",
+     "fieldLabel": "Brands",
+     "valueId": "2e6f460c-2bfe-4388-bd31-93a3447fff07",
+     "valueLabel": "PULLMAN"
+    },
+    {
+     "fieldId": "6346bef3bb8aa0426a568488",
+     "fieldLabel": "Job Type",
+     "valueId": "0726874d-2e64-4c21-9922-6cb3ef4e89a4",
+     "valueLabel": "Permanent"
+    },
+    {
+     "fieldId": "COUNTRY",
+     "fieldLabel": "Country/Region",
+     "valueId": "qa",
+     "valueLabel": "Qatar"
+    },
+    {
+     "fieldId": "6346beb28c0cde5825603ed3",
+     "fieldLabel": "Job Schedule",
+     "valueId": "1fc3b8bd-58e7-4fe2-878b-e4d74fdf9de7",
+     "valueLabel": "Full-Time"
+    }
+   ],
+   "visibility": "PUBLIC",
+   "ref": "https://api.smartrecruiters.com/v1/companies/AccorHotel/postings/744000166824579",
+   "language": {
+    "code": "en",
+    "label": "English",
+    "labelNative": "English (US)"
+   }
+  },
+  {
+   "id": "744000166824349",
+   "name": "Waiter / Waitress",
+   "uuid": "0c7082a9-ec3c-4890-83b8-b97eb1e7e056",
+   "jobAdId": "f2dc0f88-4a44-4e75-b5d0-573f48d4f23c",
+   "defaultJobAd": true,
+   "refNumber": "REF128024A",
+   "company": {
+    "identifier": "AccorHotel",
+    "name": "AccorHotel"
+   },
+   "releasedDate": "2026-12-13T13:29:03.490Z",
+   "location": {
+    "city": "Doha",
+    "region": "Doha Municipality",
+    "country": "qa",
+    "remote": false,
+    "hybrid": false,
+    "latitude": "25.2854473",
+    "longitude": "51.53103979999999",
+    "fullLocation": "Doha, Doha Municipality, Qatar"
+   },
+   "industry": {
+    "id": "hospitality",
+    "label": "Hospitality"
+   },
+   "department": {},
+   "function": {
+    "id": "customer_service",
+    "label": "Customer Service"
+   },
+   "typeOfEmployment": {
+    "id": "permanent",
+    "label": "Full-time"
+   },
+   "experienceLevel": {
+    "id": "entry_level",
+    "label": "Entry Level"
+   },
+   "customField": [
+    {
+     "fieldId": "6346be5fbb8aa0426a568486",
+     "fieldLabel": "Job-Category",
+     "valueId": "FOODBEVERAGE",
+     "valueLabel": "Food & Beverage"
+    },
+    {
+     "fieldId": "6346bd66bb8aa0426a568485",
+     "fieldLabel": "Region",
+     "valueId": "2c745df7-39ef-4262-aeb8-79b1052441b7",
+     "valueLabel": "MEA SPAC"
+    },
+    {
+     "fieldId": "6564b307f47b8d2e99cbba6a",
+     "fieldLabel": "Hotel Region MEA SPAC",
+     "valueId": "300000001906076",
+     "valueLabel": "ibis Doha"
+    },
+    {
+     "fieldId": "62835a7dcc795c09a7b86121",
+     "fieldLabel": "Brands",
+     "valueId": "1b712774-02fc-4812-bf75-7facbeda06d2",
+     "valueLabel": "IBIS"
+    },
+    {
+     "fieldId": "6346bef3bb8aa0426a568488",
+     "fieldLabel": "Job Type",
+     "valueId": "0726874d-2e64-4c21-9922-6cb3ef4e89a4",
+     "valueLabel": "Permanent"
+    },
+    {
+     "fieldId": "COUNTRY",
+     "fieldLabel": "Country/Region",
+     "valueId": "qa",
+     "valueLabel": "Qatar"
+    },
+    {
+     "fieldId": "6346beb28c0cde5825603ed3",
+     "fieldLabel": "Job Schedule",
+     "valueId": "1fc3b8bd-58e7-4fe2-878b-e4d74fdf9de7",
+     "valueLabel": "Full-Time"
+    }
+   ],
+   "visibility": "PUBLIC",
+   "ref": "https://api.smartrecruiters.com/v1/companies/AccorHotel/postings/744000166824349",
+   "language": {
+    "code": "en",
+    "label": "English",
+    "labelNative": "English (US)"
+   }
+  },
+  {
+   "id": "744000166823929",
+   "name": "Butler Coordinator - Raffles The Red Sea",
+   "uuid": "ace690ae-b795-45b1-a581-736c394da392",
+   "jobAdId": "a4e64c15-c23b-449c-916f-bb7a1771af64",
+   "defaultJobAd": true,
+   "refNumber": "REF101321E",
+   "company": {
+    "identifier": "AccorHotel",
+    "name": "AccorHotel"
+   },
+   "releasedDate": "2026-12-13T13:06:58.162Z",
+   "location": {
+    "city": "Umluj",
+    "region": "Tabuk Province",
+    "country": "sa",
+    "remote": false,
+    "hybrid": false,
+    "latitude": "25.0381256",
+    "longitude": "37.2646321",
+    "fullLocation": "Umluj, Tabuk Province, Saudi Arabia"
+   },
+   "industry": {
+    "id": "hospitality",
+    "label": "Hospitality"
+   },
+   "department": {},
+   "function": {
+    "id": "customer_service",
+    "label": "Customer Service"
+   },
+   "typeOfEmployment": {
+    "id": "permanent",
+    "label": "Full-time"
+   },
+   "experienceLevel": {
+    "id": "entry_level",
+    "label": "Entry Level"
+   },
+   "customField": [
+    {
+     "fieldId": "6346be5fbb8aa0426a568486",
+     "fieldLabel": "Job-Category",
+     "valueId": "ROOMS",
+     "valueLabel": "Rooms"
+    },
+    {
+     "fieldId": "6346bd66bb8aa0426a568485",
+     "fieldLabel": "Region",
+     "valueId": "424d7128-52b1-4322-b536-6d72e950b450",
+     "valueLabel": "Luxury & Lifestyle"
+    },
+    {
+     "fieldId": "62835a7dcc795c09a7b86121",
+     "fieldLabel": "Brands",
+     "valueId": "4f71d4d3-6bf3-4adf-ad65-6deb8da457c2",
+     "valueLabel": "RAFFLES"
+    },
+    {
+     "fieldId": "6346bef3bb8aa0426a568488",
+     "fieldLabel": "Job Type",
+     "valueId": "0726874d-2e64-4c21-9922-6cb3ef4e89a4",
+     "valueLabel": "Permanent"
+    },
+    {
+     "fieldId": "6564b2f46a548a7ffb66889a",
+     "fieldLabel": "Hotel Region Luxury & Lifestyle",
+     "valueId": "300007310579267",
+     "valueLabel": "RAFFLES THE RED SEA"
+    },
+    {
+     "fieldId": "COUNTRY",
+     "fieldLabel": "Country/Region",
+     "valueId": "sa",
+     "valueLabel": "Saudi Arabia"
+    },
+    {
+     "fieldId": "6346beb28c0cde5825603ed3",
+     "fieldLabel": "Job Schedule",
+     "valueId": "1fc3b8bd-58e7-4fe2-878b-e4d74fdf9de7",
+     "valueLabel": "Full-Time"
+    }
+   ],
+   "visibility": "PUBLIC",
+   "ref": "https://api.smartrecruiters.com/v1/companies/AccorHotel/postings/744000166823929",
+   "language": {
+    "code": "en",
+    "label": "English",
+    "labelNative": "English (US)"
+   }
+  }
+ ]
+}

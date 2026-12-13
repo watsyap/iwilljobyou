@@ -3,7 +3,7 @@ import ssl
 from dataclasses import dataclass, field
 from datetime import datetime
 from html import unescape
-from typing import Any
+from typing import Any, Callable
 
 import aiohttp
 import certifi
@@ -44,7 +44,16 @@ class Adapter:
         """Короткое описание для списка источников."""
         raise NotImplementedError
 
-    async def fetch(self, params: dict[str, Any], limit: int | None = None) -> list[Item]:
+    async def fetch(
+        self,
+        params: dict[str, Any],
+        limit: int | None = None,
+        *,
+        known: set[str] | None = None,
+        title_ok: "Callable[[str], bool] | None" = None,
+    ) -> list[Item]:
+        """known — уже собранные external_id: страницы с подробностями по ним не открываем.
+        title_ok — фильтр профессий: подробности открываем только для подходящих названий."""
         raise NotImplementedError
 
 

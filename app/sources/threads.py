@@ -73,7 +73,7 @@ class ThreadsAdapter(Adapter):
     def describe(self, params: dict[str, Any]) -> str:
         return f"@{params['username']}"
 
-    async def fetch(self, params: dict[str, Any], limit: int | None = None) -> list[Item]:
+    async def fetch(self, params: dict[str, Any], limit: int | None = None, **_: Any) -> list[Item]:
         reason = self.not_ready_reason()
         if reason:
             raise SourceError(reason)

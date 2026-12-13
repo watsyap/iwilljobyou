@@ -103,7 +103,7 @@ class HHAdapter(Adapter):
         areas = ", ".join(AREAS.get(a, a) for a in params.get("areas") or []) or "все регионы"
         return f"«{params['text']}», {areas}"
 
-    async def fetch(self, params: dict[str, Any], limit: int | None = None) -> list[Item]:
+    async def fetch(self, params: dict[str, Any], limit: int | None = None, **_: Any) -> list[Item]:
         token = os.getenv("HH_APP_TOKEN", "").strip()
         if not token:
             raise SourceError("HH_APP_TOKEN не задан в .env")

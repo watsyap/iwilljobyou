@@ -88,7 +88,7 @@ class RSSAdapter(Adapter):
     def describe(self, params: dict[str, Any]) -> str:
         return urlsplit(params["url"]).netloc
 
-    async def fetch(self, params: dict[str, Any], limit: int | None = None) -> list[Item]:
+    async def fetch(self, params: dict[str, Any], limit: int | None = None, **_: Any) -> list[Item]:
         try:
             async with http_session(headers={"User-Agent": USER_AGENT}) as http:
                 async with http.get(params["url"]) as r:

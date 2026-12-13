@@ -15,7 +15,7 @@ from app.admin import keyboards as kb
 from app.admin.views import send_admin_menu
 from app.core.config import Config
 from app.core.middlewares import IsAdmin
-from app.core.models import BotKind, Source
+from app.core.models import BotKind, Source, utcnow
 from app.core.repo import sources as sources_repo
 from app.core.repo import vacancies as vacancies_repo
 from app.core.utils import fmt_dt
@@ -23,7 +23,8 @@ from app.core.vacancy_text import CATEGORY_TITLES, short
 from app.pipeline.collect import COLLECT, ensure_task
 from app.sources.base import SourceError
 from app.sources.hh import AREAS
-from app.sources.registry import get_adapter
+from app.sources.registry import ADAPTERS, get_adapter
+from app.tools import sources_catalog as catalog_tool
 
 log = logging.getLogger(__name__)
 
@@ -59,8 +60,38 @@ def _interval_text(minutes: int) -> str:
     return f"{minutes} мин" if minutes < 60 else f"{minutes // 60} ч"
 
 
-def list_markup(items: list[Source]) -> InlineKeyboardMarkup:
-    rows = [[_btn(f"{'✅' if s.enabled else '⏸'} {s.title}"[:60], "open", s.id)] for s in items]
+HEALTH = {
+    "ok": "🟢 работает",
+    "empty": "⚪️ отвечает, вакансий сейчас нет",
+    "untested": "❔ не проверялся",
+    "error": "🔴 ошибка",
+    "needs_config": "🛠 нужна настройка",
+    "blocked": "⛔ недоступен (защита сайта или robots.txt)",
+}
+HEALTH_ORDER = ["ok", "empty", "untested", "error", "needs_config", "blocked"]
+PAGE = 10
+
+
+def _sorted(items: list[Source]) -> list[Source]:
+    """Включённые первыми, дальше по статусу проверки."""
+    rank = {h: i for i, h in enumerate(HEALTH_ORDER)}
+    return sorted(items, key=lambda s: (not s.enabled, rank.get(s.health, 99), s.title.casefold()))
+
+
+def list_markup(items: list[Source], page: int = 0) -> InlineKeyboardMarkup:
+    items = _sorted(items)
+    chunk = items[page * PAGE:(page + 1) * PAGE]
+    rows = [
+        [_btn(f"{'✅' if s.enabled else '⏸'}{'🧪' if s.experimental else ''} {s.title}"[:60], "open", s.id)]
+        for s in chunk
+    ]
+    nav = []
+    if page > 0:
+        nav.append(_btn("« Назад", "list", arg=str(page - 1)))
+    if (page + 1) * PAGE < len(items):
+        nav.append(_btn("Дальше »", "list", arg=str(page + 1)))
+    if nav:
+        rows.append(nav)
     rows.append([_btn("➕ Добавить источник", "add")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -74,7 +105,7 @@ def card_markup(s: Source) -> InlineKeyboardMarkup:
             ],
             [
                 _btn(f"⏱ Каждые {_interval_text(s.interval_minutes)}", "interval", s.id),
-                _btn(f"📣 В канал: {'да' if s.publish_to_channel else 'нет'}", "channel", s.id),
+                _btn("🩺 Проверить", "check", s.id),
             ],
             [_btn("🗑 Удалить", "delete", s.id), _btn("« К списку", "list")],
         ]
@@ -82,12 +113,19 @@ def card_markup(s: Source) -> InlineKeyboardMarkup:
 
 
 async def card_text(session: AsyncSession, s: Source, config: Config) -> str:
-    adapter = get_adapter(s.kind)
+    adapter = ADAPTERS.get(s.kind)
     totals = await sources_repo.totals(session, s.id)
+    try:
+        kind = f"{adapter.name} · {escape(adapter.describe(s.params))}" if adapter else f"{s.kind} (адаптера пока нет)"
+    except (KeyError, IndexError, TypeError):
+        kind = f"{adapter.name} (не хватает параметров)"
     lines = [
-        f"🔌 <b>{escape(s.title)}</b>",
-        f"Тип: {adapter.name} · {escape(adapter.describe(s.params))}",
+        f"🔌 <b>{escape(s.title)}</b>" + (" 🧪 экспериментальный" if s.experimental else ""),
+        f"Тип: {kind}",
         f"Статус: {'✅ включён' if s.enabled else '⏸ выключен'}",
+        f"Проверка: {HEALTH.get(s.health, s.health)}"
+        + (f" — {escape(s.health_note)}" if s.health_note else "")
+        + (f" ({fmt_dt(s.health_checked_at, config.tz)})" if s.health_checked_at else ""),
         f"Сбор: каждые {_interval_text(s.interval_minutes)}",
     ]
     if s.last_run_at:
@@ -97,8 +135,18 @@ async def card_text(session: AsyncSession, s: Source, config: Config) -> str:
     if s.last_error:
         lines.append(f"⚠️ Ошибка: {escape(s.last_error)}")
     lines.append(f"Собрано: {totals['posts']} записей → {totals['unique']} уникальных вакансий")
-    lines.append(f"Публикация в канал: {'да' if s.publish_to_channel else 'нет'} (канал подключим на этапе 5)")
     return "\n".join(lines)
+
+
+def enable_problem(s: Source) -> str | None:
+    """Почему источник нельзя включить; None — можно."""
+    if s.kind not in ADAPTERS:
+        return "Для этого источника ещё нет адаптера — включить нельзя."
+    if s.health in ("blocked", "needs_config"):
+        return f"Сначала нужна настройка: {s.health_note or HEALTH[s.health]}"
+    if s.experimental and s.health not in ("ok", "empty"):
+        return "Экспериментальный источник включается только после успешной проверки — нажми «🩺 Проверить»."
+    return None
 
 
 def make_sources_router(kind: BotKind) -> Router:
@@ -106,14 +154,15 @@ def make_sources_router(kind: BotKind) -> Router:
     router.message.filter(IsAdmin())
     router.callback_query.filter(IsAdmin())
 
-    async def show_list(target: Message, session: AsyncSession, edit: bool = False) -> None:
+    async def show_list(target: Message, session: AsyncSession, edit: bool = False, page: int = 0) -> None:
         items = await sources_repo.list_all(session)
-        text = "🔌 <b>Источники вакансий</b>\n\n"
-        text += "Нажми на источник, чтобы настроить его." if items else "Пока ни одного источника."
+        on = sum(1 for s in items if s.enabled)
+        text = f"🔌 <b>Источники вакансий</b>: {len(items)}, включено {on}\n\n"
+        text += "✅ включён · ⏸ выключен · 🧪 экспериментальный. Нажми на источник, чтобы настроить его." if items else "Пока ни одного источника."
         if edit:
-            await target.edit_text(text, reply_markup=list_markup(items))
+            await target.edit_text(text, reply_markup=list_markup(items, page))
         else:
-            await target.answer(text, reply_markup=list_markup(items))
+            await target.answer(text, reply_markup=list_markup(items, page))
 
     @router.message(F.text == kb.BTN_SOURCES)
     async def sources_menu(message: Message, state: FSMContext, session: AsyncSession) -> None:
@@ -121,11 +170,29 @@ def make_sources_router(kind: BotKind) -> Router:
         await show_list(message, session)
 
     @router.callback_query(Src.filter(F.action == "list"))
-    async def back_to_list(callback: CallbackQuery, session: AsyncSession) -> None:
-        await show_list(callback.message, session, edit=True)
+    async def back_to_list(callback: CallbackQuery, callback_data: Src, session: AsyncSession) -> None:
+        page = int(callback_data.arg) if callback_data.arg.isdigit() else 0
+        await show_list(callback.message, session, edit=True, page=page)
         await callback.answer()
 
-    @router.callback_query(Src.filter(F.action.in_({"open", "toggle", "interval", "channel", "run"})))
+    @router.callback_query(Src.filter(F.action == "check"))
+    async def check_source(
+        callback: CallbackQuery, callback_data: Src, session: AsyncSession, config: Config
+    ) -> None:
+        s = await sources_repo.get(session, callback_data.id)
+        if s is None:
+            await callback.answer("Источник уже удалён", show_alert=True)
+            return
+        await callback.answer("Проверяю, это до минуты…")
+        result = await catalog_tool.check(s)
+        s.health, s.health_note, s.health_checked_at = result.health, result.note[:500], utcnow()
+        log.info("Админ %s проверил источник %s: %s", callback.from_user.id, s.id, result.health)
+        text = await card_text(session, s, config)
+        if result.sample:
+            text += "\n\nПример:\n" + "\n".join(f"• {escape(line)}" for line in result.sample)
+        await callback.message.edit_text(text, reply_markup=card_markup(s), disable_web_page_preview=True)
+
+    @router.callback_query(Src.filter(F.action.in_({"open", "toggle", "interval", "run"})))
     async def source_action(
         callback: CallbackQuery, callback_data: Src, session: AsyncSession, config: Config
     ) -> None:
@@ -135,13 +202,15 @@ def make_sources_router(kind: BotKind) -> Router:
             return
         notice = None
         if callback_data.action == "toggle":
+            problem = None if s.enabled else enable_problem(s)
+            if problem:
+                await callback.answer(problem, show_alert=True)
+                return
             s.enabled = not s.enabled
             notice = "Включён" if s.enabled else "Выключен"
         elif callback_data.action == "interval":
             i = INTERVALS.index(s.interval_minutes) if s.interval_minutes in INTERVALS else -1
             s.interval_minutes = INTERVALS[(i + 1) % len(INTERVALS)]
-        elif callback_data.action == "channel":
-            s.publish_to_channel = not s.publish_to_channel
         elif callback_data.action == "run":
             queued = await ensure_task(session, COLLECT, {"source_id": s.id})
             notice = ("Сбор поставлен в очередь" if queued else "Сбор уже в очереди") + _when(config)
