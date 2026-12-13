@@ -10,11 +10,12 @@ from sqlalchemy import select
 
 from app.admin import keyboards as admin_kb
 from app.admin.moderation import Mod
-from app.core.models import Application, BotKind, Employer, Task, Vacancy, utcnow
+from app.core.models import Application, BotKind, Employer, Seeker, Task, Vacancy, utcnow
 from app.core.repo import employer as repo
 from app.employer import handlers as eh
 from app.employer.handlers import EmpCb
 from app.jobs import cv as cv_jobs
+from app.jobs import employer as employer_jobs
 from app.jobs import tick
 from app.seeker import handlers as sh
 from app.seeker.keyboards import SeekerCb
@@ -211,8 +212,22 @@ async def test_apply_requires_contacts(harness, fake_parse):
     nameless = User(id=777, is_bot=False, first_name="Без ника")
     await harness.say(nameless, "/start")
     sent = await harness.click(nameless, SeekerCb(action="apply", id=vacancy_id).pack())
-    assert "укажи email или Telegram" in joined(sent)
+    assert "укажи хотя бы один контакт" in joined(sent)
 
+    # Только телефон — отклик проходит, работодатель видит номер, мессенджеры и кнопку WhatsApp
+    async with harness.sessionmaker() as session:
+        seeker = await session.get(Seeker, nameless.id)
+        seeker.phone, seeker.phone_apps = "+79991234567", ["whatsapp", "max"]
+        seeker.other_contacts = [{"label": "VK", "value": "vk.com/nameless"}]
+        await session.commit()
+    sent = await harness.click(nameless, SeekerCb(action="apply", id=vacancy_id).pack())
+    assert "Телефон: +79991234567 (WhatsApp, MAX)" in joined(sent) and "VK: vk.com/nameless" in joined(sent)
+    async with harness.sessionmaker() as session:
+        seeker = await session.get(Seeker, nameless.id)
+        card = employer_jobs.candidate_card(seeker, await session.get(Vacancy, vacancy_id))
+        assert "Телефон: +79991234567 (WhatsApp, MAX)" in card and "VK: vk.com/nameless" in card
+        [[button]] = employer_jobs.contact_markup(seeker).inline_keyboard
+        assert button.url == "https://wa.me/79991234567"
 
 async def test_close_and_expire(harness, fake_parse):
     await register(harness)

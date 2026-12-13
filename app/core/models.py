@@ -70,6 +70,10 @@ class Seeker(UserMixin, Base):
     email: Mapped[str | None] = mapped_column(String(256))
     # Контакт для работодателей; может отличаться от ника, с которого человек пишет боту
     contact_telegram: Mapped[str | None] = mapped_column(String(64))
+    # Телефон +79991234567 и мессенджеры на нём (whatsapp, max, viber); другие контакты — [{"label", "value"}]
+    phone: Mapped[str | None] = mapped_column(String(20))
+    phone_apps: Mapped[list[str] | None] = mapped_column(JSON, default=list)
+    other_contacts: Mapped[list[dict] | None] = mapped_column(JSON, default=list)
 
     # Фильтры вакансий. Пустой список или None — «любой»
     categories: Mapped[list[str] | None] = mapped_column(JSON, default=list)

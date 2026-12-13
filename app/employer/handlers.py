@@ -28,6 +28,7 @@ from app.core.repo import employer as repo
 from app.core.utils import fmt_date
 from app.core.vacancy_text import CATEGORY_TITLES, full
 from app.employer import channel
+from app.seeker import contacts as seeker_contacts
 from app.employer.parse import MIN_TEXT, parse_vacancy
 from app.seeker.filters import FORMAT_TITLES, parse_salary
 
@@ -445,8 +446,7 @@ async def open_vacancy(
 
 def candidate_line(application, vacancy, seeker, config: Config) -> str:
     name = escape(seeker.full_name or "без имени")
-    telegram = seeker.contact_telegram or (f"@{seeker.username}" if seeker.username else None)
-    contacts = ", ".join(c for c in (telegram, seeker.email) if c) or "контакты в карточке"
+    contacts = seeker_contacts.summary(seeker) or "контакты в карточке"
     return (
         f"• {fmt_date(application.created_at, config.tz)} · <b>{name}</b> — {escape(contacts)}\n"
         f"  на «{escape(vacancy.title)}»"

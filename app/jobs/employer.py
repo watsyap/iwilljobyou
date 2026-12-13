@@ -8,7 +8,7 @@ from html import escape
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
-from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai import render
@@ -16,6 +16,7 @@ from app.ai.schemas import CVProfile, TailoredCV
 from app.core.models import Application, CVFile, Seeker, Vacancy
 from app.jobs import cv as cv_jobs
 from app.pipeline.collect import ensure_task
+from app.seeker import contacts
 
 log = logging.getLogger(__name__)
 
@@ -27,24 +28,16 @@ async def request_delivery(session: AsyncSession, application_id: int) -> None:
 
 
 def candidate_card(seeker: Seeker, vacancy: Vacancy) -> str:
-    telegram = seeker.contact_telegram or (f"@{seeker.username}" if seeker.username else None)
     lines = [f"👤 <b>Новый отклик</b> на «{escape(vacancy.title)}»", "", f"<b>{escape(seeker.full_name or 'Без имени')}</b>"]
-    if telegram:
-        lines.append(f"Telegram: {escape(telegram)}")
-    if seeker.email:
-        lines.append(f"Email: {escape(seeker.email)}")
+    lines += contacts.html_lines(seeker)
     if seeker.city:
         lines.append(f"Город: {escape(seeker.city)}")
     return "\n".join(lines)
 
 
 def contact_markup(seeker: Seeker) -> InlineKeyboardMarkup | None:
-    handle = (seeker.contact_telegram or (f"@{seeker.username}" if seeker.username else "")).lstrip("@")
-    if not handle:
-        return None
-    return InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text="💬 Написать кандидату", url=f"https://t.me/{handle}")]]
-    )
+    buttons = contacts.buttons(seeker)
+    return InlineKeyboardMarkup(inline_keyboard=[buttons]) if buttons else None
 
 
 async def deliver(session: AsyncSession, seeker_bot: Bot, employer_bot: Bot, application_id: int) -> bool:

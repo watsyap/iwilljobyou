@@ -1,9 +1,11 @@
+import pytest
 from aiogram.methods import AnswerCallbackQuery, SendDocument
-from aiogram.types import Document
+from aiogram.types import Contact, Document
 from sqlalchemy import select
 
 from app.admin import keyboards as admin_kb
 from app.core.models import Application, CVFile, RawPost, Seeker, Source, Vacancy, utcnow
+from app.seeker import contacts
 from app.seeker import handlers as h
 from app.seeker.handlers import SeekerCb
 from app.pipeline import geo
@@ -75,6 +77,60 @@ async def test_contacts(harness):
         alice = await session.get(Seeker, ALICE.id)
         assert alice.email == "alice@example.com" and alice.contact_telegram == "@alice"
 
+
+
+@pytest.mark.parametrize(
+    "text, phone",
+    [
+        ("8 999 123-45-67", "+79991234567"),
+        ("+7 (999) 123-45-67", "+79991234567"),
+        ("+995 555 12 34 56", "+995555123456"),
+        ("79991234567", "+79991234567"),
+        ("12345", None),
+        ("позвони мне", None),
+    ],
+)
+def test_normalize_phone(text, phone):
+    assert contacts.normalize_phone(text) == phone
+
+
+async def test_phone_messengers_and_other_contacts(harness):
+    await harness.click(ALICE, SeekerCb(action="phone").pack())
+    sent = await harness.say(ALICE, "не номер")
+    assert "не похоже на номер" in joined(sent)
+    sent = await harness.say(ALICE, "8 999 123-45-67")
+    assert "+79991234567 сохранён" in joined(sent) and "мессенджерах" in joined(sent)
+    await harness.click(ALICE, SeekerCb(action="phone_app", id=0).pack())  # WhatsApp
+    await harness.click(ALICE, SeekerCb(action="phone_app", id=1).pack())  # MAX
+    await harness.click(ALICE, SeekerCb(action="phone_app", id=0).pack())  # WhatsApp снят
+    await harness.click(ALICE, SeekerCb(action="phone_done").pack())
+
+    # Поделиться можно только своим номером
+    await harness.click(ALICE, SeekerCb(action="phone").pack())
+    sent = await harness.say(ALICE, None, contact=Contact(phone_number="+79990000000", first_name="Bob", user_id=1))
+    assert "только своим номером" in joined(sent)
+    await harness.say(ALICE, None, contact=Contact(phone_number="995555123456", first_name="Alice", user_id=ALICE.id))
+
+    for line in ("VK vk.com/alice", "Instagram: @alice", "Signal — +7 999 000-00-00"):
+        await harness.click(ALICE, SeekerCb(action="other").pack())
+        await harness.say(ALICE, line)
+    sent = await harness.click(ALICE, SeekerCb(action="other").pack())
+    assert any(getattr(m, "show_alert", False) for m in sent), "больше трёх нельзя"
+
+    async with harness.sessionmaker() as session:
+        alice = await session.get(Seeker, ALICE.id)
+        assert alice.phone == "+995555123456" and alice.phone_apps == ["max"]
+        assert [c["label"] for c in alice.other_contacts] == ["VK", "Instagram", "Signal"]
+        assert alice.other_contacts[2]["value"] == "+7 999 000-00-00"
+
+    await harness.click(ALICE, SeekerCb(action="other_del", id=1).pack())
+    await harness.click(ALICE, SeekerCb(action="phone_del").pack())
+    sent = await harness.say(ALICE, h.BTN_CONTACTS)
+    assert "VK: vk.com/alice" in joined(sent) and "Instagram" not in joined(sent)
+    assert "Телефон: не указан" in joined(sent)
+    async with harness.sessionmaker() as session:
+        alice = await session.get(Seeker, ALICE.id)
+        assert alice.phone is None and alice.phone_apps == []
 
 async def test_cancel_returns_to_menu(harness):
     await harness.click(ALICE, SeekerCb(action="email").pack())

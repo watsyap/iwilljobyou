@@ -7,7 +7,7 @@ from aiogram import F, Router
 from aiogram.filters import Command, CommandObject, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, Document, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, Document, InlineKeyboardMarkup, KeyboardButton, Message, ReplyKeyboardMarkup
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin.views import send_admin_menu
@@ -21,7 +21,7 @@ from app.jobs import cv as cv_jobs
 from app.jobs import employer as employer_jobs
 from app.jobs import kick
 from app.pipeline import match
-from app.seeker import filters
+from app.seeker import contacts, filters
 from app.seeker.keyboards import (
     BTN_ABOUT,
     BTN_APPLICATIONS,
@@ -58,6 +58,8 @@ class CVUpload(StatesGroup):
 class Contacts(StatesGroup):
     email = State()
     telegram = State()
+    phone = State()
+    other = State()
 
 
 async def show_home(message: Message, is_admin: bool) -> None:
@@ -120,8 +122,7 @@ async def profile(
     await message.answer(
         "👤 <b>Мой профиль</b>\n\n"
         f"Имя: {display_name(db_user.full_name, db_user.username)}\n"
-        f"Email: {escape(db_user.email) if db_user.email else 'не указан'}\n"
-        f"Telegram для связи: {escape(db_user.contact_telegram) if db_user.contact_telegram else 'не указан'}\n"
+        f"Контакты: {escape(contacts.summary(db_user)) or 'не указаны'}\n"
         f"CV: {_cv_label(cv, config) if cv else 'не загружено'}\n"
         f"Откликов: {applied}\n"
         f"С нами с: {fmt_date(db_user.created_at, config.tz)}\n"
@@ -234,20 +235,32 @@ async def cv_reject(callback: CallbackQuery, state: FSMContext) -> None:
 
 
 def _contacts_text(user: Seeker) -> str:
-    return (
-        "✉️ <b>Контакты для работодателей</b>\n\n"
-        f"Email: {escape(user.email) if user.email else 'не указан'}\n"
-        f"Telegram: {escape(user.contact_telegram) if user.contact_telegram else 'не указан'}"
-    )
+    rows = contacts.html_lines(user, with_username=False)
+    for label, field in (("Email", user.email), ("Telegram", user.contact_telegram), ("Телефон", user.phone)):
+        if not field:
+            rows.append(f"{label}: не указан")
+    return "✉️ <b>Контакты для работодателей</b>\n\n" + "\n".join(rows)
 
 
-def _contacts_markup() -> InlineKeyboardMarkup:
-    return inline([btn("✉️ Указать email", "email"), btn("💬 Указать Telegram", "telegram")])
+def _contacts_markup(user: Seeker) -> InlineKeyboardMarkup:
+    rows = [
+        [btn("✉️ Email", "email"), btn("💬 Telegram", "telegram")],
+        [btn("📱 Телефон", "phone"), btn("➕ Другой контакт", "other")],
+    ]
+    if user.phone:
+        rows.append([btn("WhatsApp / MAX / Viber", "phone_apps"), btn("🗑 Телефон", "phone_del")])
+    for i, item in enumerate(user.other_contacts or []):
+        rows.append([btn(f"🗑 {item['label']}", "other_del", i)])
+    return inline(*rows)
+
+
+async def _show_contacts(message: Message, user: Seeker) -> None:
+    await message.answer(_contacts_text(user), reply_markup=_contacts_markup(user))
 
 
 async def contacts_menu(message: Message, state: FSMContext, db_user: Seeker) -> None:
     await state.clear()
-    await message.answer(_contacts_text(db_user), reply_markup=_contacts_markup())
+    await _show_contacts(message, db_user)
 
 
 async def ask_email(callback: CallbackQuery, state: FSMContext) -> None:
@@ -264,7 +277,7 @@ async def email_received(message: Message, state: FSMContext, db_user: Seeker) -
     db_user.email = email
     await state.clear()
     await message.answer("✅ Email сохранён.", reply_markup=user_menu())
-    await message.answer(_contacts_text(db_user), reply_markup=_contacts_markup())
+    await _show_contacts(message, db_user)
 
 
 async def ask_telegram(callback: CallbackQuery, state: FSMContext) -> None:
@@ -287,7 +300,7 @@ async def _save_telegram(message: Message, state: FSMContext, db_user: Seeker, h
     db_user.contact_telegram = handle
     await state.clear()
     await message.answer("✅ Telegram сохранён.", reply_markup=user_menu())
-    await message.answer(_contacts_text(db_user), reply_markup=_contacts_markup())
+    await _show_contacts(message, db_user)
 
 
 async def telegram_received(message: Message, state: FSMContext, db_user: Seeker) -> None:
@@ -304,6 +317,124 @@ async def telegram_mine(callback: CallbackQuery, state: FSMContext, db_user: See
         await callback.answer("У этого аккаунта нет ника в Telegram", show_alert=True)
         return
     await _save_telegram(callback.message, state, db_user, handle)
+    await callback.answer()
+
+
+BTN_SHARE_PHONE = "📱 Поделиться номером"
+
+
+async def ask_phone(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.set_state(Contacts.phone)
+    keyboard = ReplyKeyboardMarkup(
+        keyboard=[[KeyboardButton(text=BTN_SHARE_PHONE, request_contact=True)], [KeyboardButton(text=BTN_CANCEL)]],
+        resize_keyboard=True,
+    )
+    await callback.message.answer(
+        "Пришли номер телефона, например +7 999 123-45-67, или нажми «Поделиться номером».",
+        reply_markup=keyboard,
+    )
+    await callback.answer()
+
+
+def _apps_markup(user: Seeker) -> InlineKeyboardMarkup:
+    chosen = user.phone_apps or []
+    row = [
+        btn(f"{'✅' if key in chosen else '☐'} {name}", "phone_app", i)
+        for i, (key, name) in enumerate(contacts.APPS.items())
+    ]
+    return inline(row, [btn("Готово", "phone_done")])
+
+
+async def _save_phone(message: Message, state: FSMContext, db_user: Seeker, phone: str) -> None:
+    db_user.phone = phone
+    await state.clear()
+    await message.answer(f"✅ Телефон {escape(phone)} сохранён.", reply_markup=user_menu())
+    await message.answer("В каких мессенджерах ты на связи по этому номеру?", reply_markup=_apps_markup(db_user))
+
+
+async def phone_contact(message: Message, state: FSMContext, db_user: Seeker) -> None:
+    if message.contact.user_id != message.from_user.id:
+        await message.answer("Можно поделиться только своим номером. Или пришли номер текстом.")
+        return
+    phone = contacts.normalize_phone(message.contact.phone_number)
+    if not phone:
+        await message.answer("Не получилось прочитать номер. Пришли его текстом, например +7 999 123-45-67")
+        return
+    await _save_phone(message, state, db_user, phone)
+
+
+async def phone_received(message: Message, state: FSMContext, db_user: Seeker) -> None:
+    phone = contacts.normalize_phone(message.text)
+    if not phone:
+        await message.answer("Это не похоже на номер. Пример: +7 999 123-45-67 или +995 555 12 34 56")
+        return
+    await _save_phone(message, state, db_user, phone)
+
+
+async def phone_apps(callback: CallbackQuery, db_user: Seeker) -> None:
+    if not db_user.phone:
+        await callback.answer("Сначала укажи телефон", show_alert=True)
+        return
+    await callback.message.answer("В каких мессенджерах ты на связи по этому номеру?", reply_markup=_apps_markup(db_user))
+    await callback.answer()
+
+
+async def phone_app_toggle(callback: CallbackQuery, callback_data: SeekerCb, db_user: Seeker) -> None:
+    keys = list(contacts.APPS)
+    if not db_user.phone or not 0 <= callback_data.id < len(keys):
+        await callback.answer()
+        return
+    key = keys[callback_data.id]
+    chosen = list(db_user.phone_apps or [])
+    chosen.remove(key) if key in chosen else chosen.append(key)
+    db_user.phone_apps = [k for k in keys if k in chosen]
+    await callback.message.edit_reply_markup(reply_markup=_apps_markup(db_user))
+    await callback.answer()
+
+
+async def phone_done(callback: CallbackQuery, db_user: Seeker) -> None:
+    await callback.message.edit_text(_contacts_text(db_user), reply_markup=_contacts_markup(db_user))
+    await callback.answer("Сохранено")
+
+
+async def phone_delete(callback: CallbackQuery, db_user: Seeker) -> None:
+    db_user.phone, db_user.phone_apps = None, []
+    await callback.message.edit_text(_contacts_text(db_user), reply_markup=_contacts_markup(db_user))
+    await callback.answer("Телефон удалён")
+
+
+async def ask_other(callback: CallbackQuery, state: FSMContext, db_user: Seeker) -> None:
+    if len(db_user.other_contacts or []) >= contacts.MAX_OTHER:
+        await callback.answer(f"Можно до {contacts.MAX_OTHER} других контактов — удали лишний", show_alert=True)
+        return
+    await state.set_state(Contacts.other)
+    await callback.message.answer(
+        "Пришли название и контакт одной строкой, например:\nVK vk.com/ivan\nInstagram @ivan\nSignal +7 999 123-45-67",
+        reply_markup=cancel_menu(),
+    )
+    await callback.answer()
+
+
+async def other_received(message: Message, state: FSMContext, db_user: Seeker) -> None:
+    parsed = contacts.parse_other(message.text)
+    if not parsed:
+        await message.answer(
+            f"Нужно название (до {contacts.LABEL_MAX} символов) и контакт через пробел. Пример: VK vk.com/ivan"
+        )
+        return
+    label, value = parsed
+    db_user.other_contacts = [*(db_user.other_contacts or []), {"label": label, "value": value}][: contacts.MAX_OTHER]
+    await state.clear()
+    await message.answer(f"✅ {escape(label)} сохранён.", reply_markup=user_menu())
+    await _show_contacts(message, db_user)
+
+
+async def other_delete(callback: CallbackQuery, callback_data: SeekerCb, db_user: Seeker) -> None:
+    items = list(db_user.other_contacts or [])
+    if 0 <= callback_data.id < len(items):
+        items.pop(callback_data.id)
+        db_user.other_contacts = items
+    await callback.message.edit_text(_contacts_text(db_user), reply_markup=_contacts_markup(db_user))
     await callback.answer()
 
 
@@ -368,29 +499,21 @@ def _is_open(vacancy: Vacancy | None) -> bool:
     )
 
 
-def _telegram(seeker: Seeker) -> str | None:
-    return seeker.contact_telegram or (f"@{seeker.username}" if seeker.username else None)
-
-
 async def apply_to_employer(
     callback: CallbackQuery, session: AsyncSession, seeker: Seeker, vacancy: Vacancy
 ) -> None:
     """Вакансия с нашей платформы: показываем, что уйдёт работодателю, и ждём подтверждения."""
-    telegram = _telegram(seeker)
-    if not telegram and not seeker.email:
+    if not contacts.has_any(seeker):
         await callback.answer()
         await callback.message.answer(
-            f"Чтобы работодатель мог с тобой связаться, укажи email или Telegram в «{BTN_CONTACTS}»."
+            f"Чтобы работодатель мог с тобой связаться, укажи хотя бы один контакт в «{BTN_CONTACTS}»."
         )
         return
     cv = await repo.current_cv(session, seeker.tg_id)
     tailored = await cv_jobs.done_for(session, seeker.tg_id, vacancy.id)
     lines = [f"Отправить отклик на «{escape(vacancy.title)}» работодателю?", "", "Он получит:"]
     lines.append(f"• имя: {escape(seeker.full_name or 'без имени')}")
-    if telegram:
-        lines.append(f"• Telegram: {escape(telegram)}")
-    if seeker.email:
-        lines.append(f"• email: {escape(seeker.email)}")
+    lines += [f"• {line}" for line in contacts.html_lines(seeker)]
     if tailored:
         lines.append("• резюме, адаптированное под эту вакансию")
     elif cv:
@@ -566,6 +689,9 @@ def make_router() -> Router:
     m(CVUpload.waiting)(cv_not_a_file)
     m(Contacts.email, F.text)(email_received)
     m(Contacts.telegram, F.text)(telegram_received)
+    m(Contacts.phone, F.contact)(phone_contact)
+    m(Contacts.phone, F.text)(phone_received)
+    m(Contacts.other, F.text)(other_received)
     # Файл без кнопки — в любом состоянии, в том числе посреди анкеты фильтров
     m(F.document)(loose_document)
 
@@ -575,6 +701,13 @@ def make_router() -> Router:
     cb(SeekerCb.filter(F.action == "email"))(ask_email)
     cb(SeekerCb.filter(F.action == "telegram"))(ask_telegram)
     cb(SeekerCb.filter(F.action == "tg_mine"))(telegram_mine)
+    cb(SeekerCb.filter(F.action == "phone"))(ask_phone)
+    cb(SeekerCb.filter(F.action == "phone_apps"))(phone_apps)
+    cb(SeekerCb.filter(F.action == "phone_app"))(phone_app_toggle)
+    cb(SeekerCb.filter(F.action == "phone_done"))(phone_done)
+    cb(SeekerCb.filter(F.action == "phone_del"))(phone_delete)
+    cb(SeekerCb.filter(F.action == "other"))(ask_other)
+    cb(SeekerCb.filter(F.action == "other_del"))(other_delete)
     cb(SeekerCb.filter(F.action == "feed"))(feed_more)
     cb(SeekerCb.filter(F.action == "apply"))(apply)
     cb(SeekerCb.filter(F.action == "apply_send"))(apply_send)

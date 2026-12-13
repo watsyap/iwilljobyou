@@ -110,13 +110,18 @@ async def test_admin_cannot_be_blocked(harness):
 async def test_delete_wipes_data_but_keeps_trial(harness):
     await harness.say(ALICE, "/start")
     async with harness.sessionmaker() as session:
-        trial = (await session.get(Seeker, ALICE.id)).trial_until
+        alice = await session.get(Seeker, ALICE.id)
+        trial = alice.trial_until
+        alice.phone, alice.phone_apps = "+79991234567", ["whatsapp"]
+        alice.other_contacts = [{"label": "VK", "value": "vk.com/alice"}]
+        await session.commit()
 
     await login(harness)
     await harness.click(ADMIN, kb.UserAction(action="delete_yes", tg_id=ALICE.id).pack())
     async with harness.sessionmaker() as session:
         alice = await session.get(Seeker, ALICE.id)
         assert alice.full_name is None and alice.username is None and alice.deleted_at
+        assert alice.phone is None and alice.phone_apps == [] and alice.other_contacts == []
 
     await harness.say(ALICE, "/start")
     async with harness.sessionmaker() as session:
