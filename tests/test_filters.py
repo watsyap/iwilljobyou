@@ -1,0 +1,237 @@
+"""Фильтры соискателя, анкета, лента по фильтрам и ежедневная подборка."""
+
+import dataclasses
+from datetime import datetime, timedelta, timezone
+
+import pytest
+from aiogram.methods import SendMessage
+from sqlalchemy import select
+
+from app.core.models import BotKind, Delivery, RawPost, Seeker, Source, Task, Vacancy, utcnow
+from app.jobs import digest
+from app.pipeline import match
+from app.seeker import keyboards as kb
+from app.seeker.filters import FilterCb, parse_keywords, parse_salary
+from tests.conftest import ALICE, joined
+from tests.test_pipeline import card
+
+# --- Правила подбора ---
+
+
+def v(**overrides) -> Vacancy:
+    return Vacancy(**{**card().model_dump(), **overrides})
+
+
+@pytest.mark.parametrize(
+    "vacancy, formats, city, ok",
+    [
+        (dict(work_format="remote", city=None), [], None, True),
+        (dict(work_format="remote"), ["office"], None, False),
+        (dict(work_format="office", city="Москва"), ["remote"], None, False),
+        (dict(work_format="office", city="Москва"), ["office"], "москва", True),
+        (dict(work_format="office", city="Москва"), [], "мск", True),
+        (dict(work_format="office", city="Казань"), [], "Москва", False),
+        (dict(work_format="unknown", city=None), ["remote"], None, False),
+        (dict(work_format="remote", city="Казань"), ["remote", "office"], "Москва", True),
+    ],
+)
+def test_place(vacancy, formats, city, ok):
+    assert match.place_ok(v(**vacancy), formats, city) is ok
+
+
+def test_salary_and_keywords():
+    assert match.salary_ok(v(salary_min=None, salary_max=None), 150000, "RUB"), "без зарплаты не отсеиваем"
+    assert not match.salary_ok(v(salary_min=80000, salary_max=100000, salary_currency="RUR"), 150000, "RUB")
+    assert match.salary_ok(v(salary_max=200000, salary_currency="RUB"), 150000, "RUB")
+    assert match.salary_ok(v(salary_max=2000, salary_currency="USD"), 150000, "RUB"), "разные валюты не сравниваем"
+    assert match.keywords_ok(v(skills=["1С", "Excel"]), ["excel"])
+    assert not match.keywords_ok(v(skills=["1С"]), ["figma"])
+
+
+def test_parsers():
+    assert parse_salary("150 000") == (150000, "RUB")
+    assert parse_salary("150к") == (150000, "RUB")
+    assert parse_salary("$2000") == (2000, "USD")
+    assert parse_salary("3000 eur") == (3000, "EUR")
+    assert parse_salary("много") is None
+    assert parse_keywords("Figma, дизайн-система;  ,UX") == ["Figma", "дизайн-система", "UX"]
+
+
+# --- Анкета ---
+
+
+async def seeker(harness, user=ALICE) -> Seeker:
+    async with harness.sessionmaker() as session:
+        return await session.get(Seeker, user.id)
+
+
+async def test_wizard(harness):
+    sent = await harness.say(ALICE, "/start")
+    assert "Какая сфера" in joined(sent)
+
+    await harness.click(ALICE, FilterCb(action="toggle", value="finance").pack())
+    await harness.click(ALICE, FilterCb(action="toggle", value="it").pack())
+    sent = await harness.click(ALICE, FilterCb(action="done").pack())
+    assert "Какой формат" in joined(sent)
+
+    await harness.click(ALICE, FilterCb(action="toggle", value="office").pack())
+    sent = await harness.click(ALICE, FilterCb(action="done").pack())
+    assert "В каком городе" in joined(sent)
+
+    sent = await harness.say(ALICE, "Москва")
+    assert "Зарплата от" in joined(sent)
+    sent = await harness.say(ALICE, "150к")
+    assert "Во сколько присылать" in joined(sent)
+    sent = await harness.click(ALICE, FilterCb(action="hour", value="8").pack())
+    assert "Готово" in joined(sent)
+
+    s = await seeker(harness)
+    assert s.categories == ["it", "finance"], "порядок как в списке сфер"
+    assert s.work_formats == ["office"] and s.city == "Москва"
+    assert (s.salary_min, s.salary_currency, s.digest_hour) == (150000, "RUB", 8)
+    assert s.onboarded_at is not None
+
+    sent = await harness.say(ALICE, "/start")
+    assert "Какая сфера" not in joined(sent), "анкета только один раз"
+
+
+async def test_remote_only_skips_city(harness):
+    await harness.say(ALICE, "/start")
+    await harness.click(ALICE, FilterCb(action="skip").pack())
+    await harness.click(ALICE, FilterCb(action="toggle", value="remote").pack())
+    sent = await harness.click(ALICE, FilterCb(action="done").pack())
+    assert "Зарплата от" in joined(sent)
+
+
+async def test_skip_all(harness):
+    await harness.say(ALICE, "/start")
+    sent = await harness.click(ALICE, FilterCb(action="skipall").pack())
+    assert "Пока покажу все вакансии" in joined(sent)
+    s = await seeker(harness)
+    assert s.onboarded_at is not None and not match.has_filters(s) and s.digest_hour == 10
+
+
+async def test_edit_from_menu(harness):
+    await harness.say(ALICE, "/start")
+    await harness.click(ALICE, FilterCb(action="skipall").pack())
+    await harness.say(ALICE, kb.BTN_FILTERS)
+    await harness.click(ALICE, FilterCb(action="edit", value="keywords").pack())
+    sent = await harness.say(ALICE, "Excel, 1С")
+    assert "Ключевые слова: Excel, 1С" in joined(sent), "после правки — снова меню фильтров"
+    await harness.click(ALICE, FilterCb(action="edit", value="levels").pack())
+    await harness.click(ALICE, FilterCb(action="toggle", value="senior").pack())
+    await harness.click(ALICE, FilterCb(action="done").pack())
+    s = await seeker(harness)
+    assert s.keywords == ["Excel", "1С"] and s.seniorities == ["senior"]
+
+    await harness.click(ALICE, FilterCb(action="reset").pack())
+    assert not match.has_filters(await seeker(harness))
+
+
+# --- Лента и подборка ---
+
+
+async def add(harness, **fields) -> int:
+    async with harness.sessionmaker() as session:
+        source = await session.scalar(select(Source))
+        if source is None:
+            source = Source(kind="rss", title="t", params={}, enabled=True, publish_to_channel=False,
+                            interval_minutes=60, last_new=0)
+            session.add(source)
+            await session.flush()
+        post = RawPost(source_id=source.id, external_id=str(utcnow().timestamp()) + fields.get("title", ""),
+                       text="x", payload={}, status="vacancy")
+        session.add(post)
+        await session.flush()
+        created = fields.pop("created_at", utcnow())
+        vacancy = Vacancy(raw_post_id=post.id, idx=0, source_id=source.id, posted_at=created, created_at=created,
+                          **{**card().model_dump(), **fields})
+        session.add(vacancy)
+        await session.commit()
+        return vacancy.id
+
+
+async def set_filters(harness, **fields) -> None:
+    async with harness.sessionmaker() as session:
+        s = await session.get(Seeker, ALICE.id)
+        for key, value in fields.items():
+            setattr(s, key, value)
+        s.onboarded_at = s.onboarded_at or utcnow()
+        await session.commit()
+
+
+async def test_feed_uses_filters(harness):
+    await harness.say(ALICE, "/start")
+    await add(harness, title="Бухгалтер", category="finance")
+    await add(harness, title="Разработчик Python", category="it")
+    await set_filters(harness, categories=["it"])
+    sent = await harness.say(ALICE, kb.BTN_VACANCIES)
+    assert "Разработчик Python" in joined(sent) and "Бухгалтер" not in joined(sent)
+
+    await set_filters(harness, categories=["legal"])
+    sent = await harness.say(ALICE, kb.BTN_VACANCIES)
+    assert "По твоим фильтрам пока ничего" in joined(sent)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Подменяет «сейчас» для подборки. Время по Москве = UTC+3."""
+    now = {"value": datetime(2026, 12, 14, 7, 5, tzinfo=timezone.utc)}  # 10:05 МСК
+    monkeypatch.setattr(digest, "utcnow", lambda: now["value"])
+    return now
+
+
+async def digest_tasks(harness) -> list[Task]:
+    async with harness.sessionmaker() as session:
+        return list(await session.scalars(select(Task).where(Task.kind == digest.DIGEST)))
+
+
+async def test_digest_scheduling(harness, clock):
+    await harness.say(ALICE, "/start")
+    await set_filters(harness, digest_hour=10)
+    async with harness.sessionmaker() as session:
+        assert await digest.schedule_digests(session, harness.config) == 1
+        assert await digest.schedule_digests(session, harness.config) == 0, "второй раз не ставим"
+        await session.commit()
+
+    await set_filters(harness, digest_hour=12)
+    async with harness.sessionmaker() as session:
+        await session.execute(Task.__table__.delete())
+        assert await digest.schedule_digests(session, harness.config) == 0, "12:00 ещё не наступило"
+        await session.commit()
+
+
+async def test_digest_sends_new_matching_once(harness, clock):
+    await harness.say(ALICE, "/start")
+    await set_filters(harness, categories=["it"], digest_hour=10)
+    await add(harness, title="Разработчик Python", category="it")
+    await add(harness, title="Бухгалтер", category="finance")
+    bot = harness.bots[BotKind.SEEKER]
+
+    bot.sent.clear()
+    async with harness.sessionmaker() as session:
+        assert await digest.send_digest(session, bot, harness.config, ALICE.id) == 1
+    texts = joined([m for m in bot.sent if isinstance(m, SendMessage)])
+    assert "Подборка на сегодня" in texts and "Разработчик Python" in texts and "Бухгалтер" not in texts
+
+    async with harness.sessionmaker() as session:
+        assert await digest.send_digest(session, bot, harness.config, ALICE.id) == 0, "сегодня уже было"
+        assert len(list(await session.scalars(select(Delivery)))) == 1
+
+    clock["value"] += timedelta(days=1)
+    await add(harness, title="Разработчик Go", category="it", created_at=clock["value"])
+    bot.sent.clear()
+    async with harness.sessionmaker() as session:
+        assert await digest.send_digest(session, bot, harness.config, ALICE.id) == 1
+    texts = joined([m for m in bot.sent if isinstance(m, SendMessage)])
+    assert "Разработчик Go" in texts and "Разработчик Python" not in texts, "без повторов"
+
+
+async def test_digest_limit_after_trial(harness, clock):
+    await harness.say(ALICE, "/start")
+    await set_filters(harness, trial_until=clock["value"] - timedelta(days=1))
+    for i in range(3):
+        await add(harness, title=f"Вакансия {i}")
+    config = dataclasses.replace(harness.config, digest_limit_after_trial=2)
+    async with harness.sessionmaker() as session:
+        assert await digest.send_digest(session, harness.bots[BotKind.SEEKER], config, ALICE.id) == 2

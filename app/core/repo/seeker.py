@@ -1,10 +1,15 @@
 """CV, лента вакансий и отклики соискателя."""
 
+from datetime import timedelta
+
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.models import Application, CVFile, Vacancy
+from app.core.models import Application, CVFile, Seeker, Vacancy, utcnow
+from app.pipeline import match
+
+FEED_DAYS = 30
 
 
 async def current_cv(session: AsyncSession, seeker_id: int) -> CVFile | None:
@@ -46,19 +51,10 @@ async def save_cv(
     return cv
 
 
-async def feed(session: AsyncSession, seeker_id: int, offset: int, limit: int) -> list[Vacancy]:
-    """Свежие уникальные вакансии, на которые человек ещё не откликался."""
-    applied = select(Application.vacancy_id).where(
-        Application.seeker_id == seeker_id, Application.vacancy_id.is_not(None)
-    )
-    return list(
-        await session.scalars(
-            select(Vacancy)
-            .where(Vacancy.duplicate_of.is_(None), Vacancy.id.not_in(applied))
-            .order_by(Vacancy.posted_at.desc(), Vacancy.id.desc())
-            .offset(offset)
-            .limit(limit)
-        )
+async def feed(session: AsyncSession, seeker: Seeker, offset: int, limit: int) -> list[Vacancy]:
+    """Свежие вакансии за FEED_DAYS по фильтрам человека, без тех, на которые он откликнулся."""
+    return await match.matching(
+        session, seeker, since=utcnow() - timedelta(days=FEED_DAYS), offset=offset, limit=limit
     )
 
 

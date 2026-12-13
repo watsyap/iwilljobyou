@@ -70,6 +70,20 @@ class Seeker(UserMixin, Base):
     # Контакт для работодателей; может отличаться от ника, с которого человек пишет боту
     contact_telegram: Mapped[str | None] = mapped_column(String(64))
 
+    # Фильтры вакансий. Пустой список или None — «любой»
+    categories: Mapped[list[str] | None] = mapped_column(JSON, default=list)
+    work_formats: Mapped[list[str] | None] = mapped_column(JSON, default=list)
+    city: Mapped[str | None] = mapped_column(String(128))
+    salary_min: Mapped[int | None] = mapped_column(Integer)
+    salary_currency: Mapped[str | None] = mapped_column(String(8))
+    seniorities: Mapped[list[str] | None] = mapped_column(JSON, default=list)
+    keywords: Mapped[list[str] | None] = mapped_column(JSON, default=list)
+    # Час ежедневной подборки по часовому поясу сервиса; None — подборка выключена
+    digest_hour: Mapped[int | None] = mapped_column(Integer, default=10, server_default="10")
+    last_digest_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Когда человек прошёл или пропустил анкету фильтров; None — предложить при /start
+    onboarded_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
 
 class Employer(UserMixin, Base):
     __tablename__ = "employers"
@@ -249,3 +263,15 @@ class FsmState(Base):
     state: Mapped[str | None] = mapped_column(String(256))
     data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class Delivery(Base):
+    """Вакансия, отправленная соискателю в подборке: повторно её не пришлём."""
+
+    __tablename__ = "deliveries"
+    __table_args__ = (UniqueConstraint("seeker_id", "vacancy_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    seeker_id: Mapped[int] = mapped_column(ForeignKey("seekers.tg_id", ondelete="CASCADE"), index=True)
+    vacancy_id: Mapped[int] = mapped_column(ForeignKey("vacancies.id", ondelete="CASCADE"), index=True)
+    sent_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

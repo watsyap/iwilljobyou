@@ -5,18 +5,9 @@ from pathlib import PurePath
 
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart, StateFilter
-from aiogram.filters.callback_data import CallbackData
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import (
-    CallbackQuery,
-    Document,
-    InlineKeyboardButton,
-    InlineKeyboardMarkup,
-    KeyboardButton,
-    Message,
-    ReplyKeyboardMarkup,
-)
+from aiogram.types import CallbackQuery, Document, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.admin.views import send_admin_menu
@@ -26,16 +17,26 @@ from app.core.models import BotKind, CVFile, Seeker, Vacancy, utcnow
 from app.core.repo import seeker as repo
 from app.core.utils import display_name, fmt_date, fmt_dt
 from app.core.vacancy_text import full, how_to_apply
+from app.pipeline import match
+from app.seeker import filters
+from app.seeker.keyboards import (
+    BTN_ABOUT,
+    BTN_APPLICATIONS,
+    BTN_CANCEL,
+    BTN_CONTACTS,
+    BTN_CV,
+    BTN_FILTERS,
+    BTN_PROFILE,
+    BTN_VACANCIES,
+    SeekerCb,
+    btn,
+    cancel_menu,
+    inline,
+    user_menu,
+    vacancy_markup,
+)
 
 log = logging.getLogger(__name__)
-
-BTN_PROFILE = "👤 Мой профиль"
-BTN_VACANCIES = "💼 Вакансии"
-BTN_CV = "📄 Моё CV"
-BTN_CONTACTS = "✉️ Контакты"
-BTN_APPLICATIONS = "📨 Мои отклики"
-BTN_ABOUT = "ℹ️ О боте"
-BTN_CANCEL = "❌ Отмена"
 
 CV_EXTENSIONS = {".pdf", ".doc", ".docx"}
 CV_MAX_BYTES = 20 * 1024 * 1024  # больше бот не сможет скачать из Telegram
@@ -46,11 +47,6 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
 TG_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{4,31}$")
 
 
-class SeekerCb(CallbackData, prefix="sk"):
-    action: str
-    id: int = 0
-
-
 class CVUpload(StatesGroup):
     waiting = State()
     confirm = State()
@@ -59,25 +55,6 @@ class CVUpload(StatesGroup):
 class Contacts(StatesGroup):
     email = State()
     telegram = State()
-
-
-def _btn(text: str, action: str, id: int = 0) -> InlineKeyboardButton:
-    return InlineKeyboardButton(text=text, callback_data=SeekerCb(action=action, id=id).pack())
-
-
-def _inline(*rows: list[InlineKeyboardButton]) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=list(rows))
-
-
-def user_menu() -> ReplyKeyboardMarkup:
-    rows = [[BTN_VACANCIES, BTN_APPLICATIONS], [BTN_CV, BTN_CONTACTS], [BTN_PROFILE, BTN_ABOUT]]
-    return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(text=t) for t in row] for row in rows], resize_keyboard=True
-    )
-
-
-def cancel_menu() -> ReplyKeyboardMarkup:
-    return ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text=BTN_CANCEL)]], resize_keyboard=True)
 
 
 async def show_home(message: Message, is_admin: bool) -> None:
@@ -94,9 +71,14 @@ async def show_home(message: Message, is_admin: bool) -> None:
     )
 
 
-async def cmd_start(message: Message, state: FSMContext, is_admin: bool) -> None:
+async def cmd_start(
+    message: Message, state: FSMContext, is_admin: bool, db_user: Seeker, config: Config
+) -> None:
     await state.clear()
     await show_home(message, is_admin)
+    # Новичку (и тем, кто зарегистрировался до появления фильтров) — короткая анкета
+    if not is_admin and db_user.onboarded_at is None:
+        await filters.start_wizard(message, state, db_user, config)
 
 
 async def cancel(message: Message, state: FSMContext) -> None:
@@ -130,7 +112,8 @@ async def profile(
         f"CV: {_cv_label(cv, config) if cv else 'не загружено'}\n"
         f"Откликов: {applied}\n"
         f"С нами с: {fmt_date(db_user.created_at, config.tz)}\n"
-        f"Пробный период ({config.trial_days} дн.): {trial}"
+        f"Пробный период ({config.trial_days} дн.): {trial}\n"
+        f"Фильтры и время подборки — в «{BTN_FILTERS}»"
     )
 
 
@@ -155,7 +138,7 @@ async def cv_menu(
     if versions > 1:
         caption += f"\nПредыдущих версий в истории: {versions - 1}"
     await message.answer_document(
-        cv.file_id, caption=caption, reply_markup=_inline([_btn("🔄 Загрузить новое CV", "cv_new")])
+        cv.file_id, caption=caption, reply_markup=inline([btn("🔄 Загрузить новое CV", "cv_new")])
     )
 
 
@@ -211,7 +194,7 @@ async def loose_document(message: Message, state: FSMContext) -> None:
     await state.update_data(document=message.document.model_dump())
     await message.answer(
         "Сохранить этот файл как твоё CV?",
-        reply_markup=_inline([_btn("✅ Да, это CV", "cv_confirm"), _btn("Нет", "cv_reject")]),
+        reply_markup=inline([btn("✅ Да, это CV", "cv_confirm"), btn("Нет", "cv_reject")]),
     )
 
 
@@ -246,7 +229,7 @@ def _contacts_text(user: Seeker) -> str:
 
 
 def _contacts_markup() -> InlineKeyboardMarkup:
-    return _inline([_btn("✉️ Указать email", "email"), _btn("💬 Указать Telegram", "telegram")])
+    return inline([btn("✉️ Указать email", "email"), btn("💬 Указать Telegram", "telegram")])
 
 
 async def contacts_menu(message: Message, state: FSMContext, db_user: Seeker) -> None:
@@ -277,7 +260,7 @@ async def ask_telegram(callback: CallbackQuery, state: FSMContext) -> None:
     if callback.from_user.username:
         await callback.message.answer(
             "Или используй ник этого аккаунта:",
-            reply_markup=_inline([_btn(f"Взять @{callback.from_user.username}", "tg_mine")]),
+            reply_markup=inline([btn(f"Взять @{callback.from_user.username}", "tg_mine")]),
         )
     await callback.answer()
 
@@ -315,26 +298,36 @@ async def telegram_mine(callback: CallbackQuery, state: FSMContext, db_user: See
 
 
 async def send_feed(message: Message, session: AsyncSession, user: Seeker, offset: int) -> None:
-    items = await repo.feed(session, user.tg_id, offset, FEED_PAGE)
+    items = await repo.feed(session, user, offset, FEED_PAGE)
     if not items:
-        text = "Пока новых вакансий нет, загляни позже." if offset == 0 else "Это все вакансии на сейчас."
+        if offset:
+            text = "Это все вакансии на сейчас."
+        elif match.has_filters(user):
+            text = f"По твоим фильтрам пока ничего нет. Загляни позже или расширь фильтры в «{BTN_FILTERS}»."
+        else:
+            text = "Пока новых вакансий нет, загляни позже."
         await message.answer(text)
         return
     for v in items:
         await message.answer(
             full(v),
-            reply_markup=_inline([_btn("✅ Откликнуться", "apply", v.id)]),
+            reply_markup=vacancy_markup(v.id),
             disable_web_page_preview=True,
         )
     if len(items) == FEED_PAGE:
         await message.answer(
-            "Ещё вакансии?", reply_markup=_inline([_btn("Показать ещё", "feed", offset + FEED_PAGE)])
+            "Ещё вакансии?", reply_markup=inline([btn("Показать ещё", "feed", offset + FEED_PAGE)])
         )
 
 
 async def vacancies(message: Message, state: FSMContext, session: AsyncSession, db_user: Seeker) -> None:
     await state.clear()
     await send_feed(message, session, db_user, 0)
+
+
+async def show_matching(callback: CallbackQuery, session: AsyncSession, db_user: Seeker) -> None:
+    await callback.answer()
+    await send_feed(callback.message, session, db_user, 0)
 
 
 async def feed_more(
@@ -357,7 +350,7 @@ async def apply(
         await callback.answer("Ты уже откликался на эту вакансию", show_alert=True)
         return
     log.info("Соискатель %s откликнулся на вакансию %s", db_user.tg_id, vacancy.id)
-    await callback.message.edit_reply_markup(reply_markup=_inline([_btn("✓ Отклик сохранён", "noop")]))
+    await callback.message.edit_reply_markup(reply_markup=inline([btn("✓ Отклик сохранён", "noop")]))
     text = f"✅ Отклик на «{escape(vacancy.title)}» сохранён в «{BTN_APPLICATIONS}»."
     contacts = how_to_apply(vacancy)
     if contacts:
@@ -390,7 +383,7 @@ async def send_applications(
         lines.append(f"{i}. {fmt_date(a.created_at, config.tz)} · {title}")
     markup = None
     if offset + APPS_PAGE < total:
-        markup = _inline([_btn("Показать ещё", "apps", offset + APPS_PAGE)])
+        markup = inline([btn("Показать ещё", "apps", offset + APPS_PAGE)])
     await message.answer("\n".join(lines), reply_markup=markup, disable_web_page_preview=True)
 
 
@@ -439,12 +432,14 @@ def make_router() -> Router:
     m(F.text == BTN_CONTACTS)(contacts_menu)
     m(F.text == BTN_APPLICATIONS)(applications)
     m(F.text == BTN_ABOUT)(about)
+    filters.register(router)
 
     m(CVUpload.waiting, F.document)(cv_received)
     m(CVUpload.waiting)(cv_not_a_file)
     m(Contacts.email, F.text)(email_received)
     m(Contacts.telegram, F.text)(telegram_received)
-    m(StateFilter(None), F.document)(loose_document)
+    # Файл без кнопки — в любом состоянии, в том числе посреди анкеты фильтров
+    m(F.document)(loose_document)
 
     cb(SeekerCb.filter(F.action == "cv_new"))(cv_new)
     cb(CVUpload.confirm, SeekerCb.filter(F.action == "cv_confirm"))(cv_confirm)
@@ -455,6 +450,7 @@ def make_router() -> Router:
     cb(SeekerCb.filter(F.action == "feed"))(feed_more)
     cb(SeekerCb.filter(F.action == "apply"))(apply)
     cb(SeekerCb.filter(F.action == "apps"))(applications_more)
+    cb(filters.FilterCb.filter(F.action == "show"))(show_matching)
     cb(SeekerCb.filter(F.action == "noop"))(noop)
 
     # Последним: ловит любое сообщение

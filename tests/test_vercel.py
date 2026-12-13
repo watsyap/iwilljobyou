@@ -101,6 +101,11 @@ async def test_tick_requires_secret_and_runs_tasks(vercel, harness):
 async def test_broadcast_goes_in_batches(harness, monkeypatch):
     for user in (ADMIN, ALICE, BOB):
         await harness.say(user, "/start")
+    # Подборки здесь не проверяем: иначе результат зависит от времени запуска теста
+    async def no_digests(*args):
+        return 0
+
+    monkeypatch.setattr(tick.digest, "schedule_digests", no_digests)
     monkeypatch.setattr(tick, "BROADCAST_BATCH", 2)
     monkeypatch.setattr(tick, "BROADCAST_PAUSE_SECONDS", 0)
     async with harness.sessionmaker() as session:
