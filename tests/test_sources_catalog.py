@@ -1,6 +1,7 @@
 """Новые источники: адаптеры на настоящей структуре ответов, правила сбора, каталог и диагностика."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -144,9 +145,7 @@ def fake_site(monkeypatch):
         raise SourceError(f"нет страницы {url}")
 
     async def permissive(http, url):
-        rules = robots.RobotFileParser()
-        rules.parse([])
-        return robots.HostRules(parser=rules, delay=0)
+        return robots.HostRules(rules=robots.Rules(), delay=0)
 
     monkeypatch.setattr(jsonld.JsonLdSiteAdapter, "_get", get)
     monkeypatch.setattr(robots, "rules", permissive)
@@ -188,10 +187,107 @@ async def test_jobs_ge(fake_site):
     assert len(opened) == 1 + len(items)
 
 
-def test_robots_disallow_is_respected():
-    parser = robots.RobotFileParser()
-    parser.parse(["User-agent: *", "Disallow: /*/search/*", "Disallow: /ru/search/"])
-    assert not robots.HostRules(parser=parser, delay=0).allowed("https://www.enbek.kz/ru/search/vacancy")
+
+SITEMAP = """<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<url><loc>https://careers.example.com/job/Dubai-Accountant/1/</loc><lastmod>2026-12-12</lastmod></url>
+<url><loc>https://careers.example.com/job/Dubai-Head-Chef/2/</loc><lastmod>2026-12-01</lastmod></url>
+<url><loc>https://careers.example.com/job/Doha-Sous-Chef/3/</loc><lastmod>2026-12-10</lastmod></url>
+<url><loc>https://careers.example.com/content/About/</loc></url>
+</urlset>"""
+
+MICRODATA = """<html><body><div itemscope itemtype="http://schema.org/JobPosting">
+<h1 itemprop="title">Sous Chef</h1>
+<meta itemprop="datePosted" content="2026-12-10">
+<span itemprop="hiringOrganization">SSP</span>
+<span itemprop="jobLocation">Doha</span>
+<div itemprop="description"><p>Lead the kitchen team at the airport.</p></div>
+</div></body></html>"""
+
+RSS = """<?xml version="1.0"?><rss version="2.0"><channel><title>Jobs</title>
+<item><title>Barista</title><link>https://careers.example.com/global/JobDetail/Barista/10</link><description>x</description></item>
+<item><title>Pilot</title><link>https://careers.example.com/global/JobDetail/Pilot/11</link><description>x</description></item>
+</channel></rss>"""
+
+NO_DESCRIPTION = """<html><body><nav>Menu</nav><main><h2>Barista</h2><p>Prepare coffee for premium guests.</p></main>
+<script type="application/ld+json">{"@type": "JobPosting", "title": "Barista"}</script></body></html>"""
+
+
+def test_sitemap_links_newest_first_with_slug_titles():
+    links = jsonld.list_links(SITEMAP, "https://careers.example.com/sitemap.xml", re.compile(r"/job/"))
+    assert [t for _, t in links] == ["Dubai Accountant", "Doha Sous Chef", "Dubai Head Chef"]
+
+
+async def test_sitemap_and_microdata(fake_site):
+    pages, opened = fake_site
+    pages["https://careers.example.com/sitemap.xml"] = SITEMAP
+    pages["https://careers.example.com/job/"] = MICRODATA
+    params = {"list_urls": ["https://careers.example.com/sitemap.xml"], "link_pattern": r"^https://careers\.example\.com/job/"}
+    items = await jsonld.JsonLdSiteAdapter().fetch(params, title_ok=food_check())
+    # Accountant отсеян по адресу; обе страницы с поварами открыты, в фикстуре это Sous Chef
+    assert {i.title for i in items} == {"Sous Chef"} and len(items) == 2
+    assert "SSP" in items[0].text and "kitchen team" in items[0].text
+    assert not any("Accountant" in u for u in opened)
+
+
+async def test_rss_list_and_description_selector(fake_site):
+    pages, opened = fake_site
+    pages["https://careers.example.com/global/SearchJobs/feed/"] = RSS
+    pages["https://careers.example.com/global/JobDetail/"] = NO_DESCRIPTION
+    params = {
+        "list_urls": ["https://careers.example.com/global/SearchJobs/feed/"],
+        "link_pattern": r"^https://careers\.example\.com/global/JobDetail/",
+    }
+    # Без описания вакансию не принимаем
+    assert await jsonld.JsonLdSiteAdapter().fetch(params, title_ok=food_check()) == []
+    items = await jsonld.JsonLdSiteAdapter().fetch({**params, "description_selector": "main"}, title_ok=food_check())
+    assert [i.title for i in items] == ["Barista"] and "premium guests" in items[0].text
+    assert not any("Pilot" in u for u in opened)
+
+
+STAFF_AM = """User-agent: Amazonbot
+Disallow: /
+
+User-agent: *
+Allow: /
+Disallow: /*?
+Allow: /*?page=
+Disallow: /compass/survey/
+"""
+
+JOBS_GE = """User-agent: GPTBot
+User-agent: ClaudeBot
+Disallow: /
+
+User-agent: *
+Disallow: /admin/
+Crawl-delay: 5
+"""
+
+
+def host(text: str) -> robots.HostRules:
+    rules = robots.parse(text)
+    return robots.HostRules(rules=rules, delay=rules.delay or 1)
+
+
+def test_robots_wildcards_like_google():
+    enbek = host("User-agent: *\nDisallow: /*/search/*\n")
+    assert not enbek.allowed("https://www.enbek.kz/ru/search/vacancy")
+    assert enbek.allowed("https://www.enbek.kz/ru/vacancy/povar~123")
+
+    staff = host(STAFF_AM)
+    assert staff.allowed("https://staff.am/en/jobs")
+    assert staff.allowed("https://staff.am/en/jobs?page=2"), "более длинное Allow побеждает"
+    assert not staff.allowed("https://staff.am/en/jobs?category=1")
+    assert not staff.allowed("https://staff.am/compass/survey/x")
+
+    jobs_ge = host(JOBS_GE)
+    assert jobs_ge.allowed("https://jobs.ge/en/") and jobs_ge.delay == 5
+    assert not jobs_ge.allowed("https://jobs.ge/admin/")
+    assert robots.parse(JOBS_GE, agent="ClaudeBot").allowed("/en/") is False, "группы для AI-ботов разбираются"
+
+    sf = host("User-agent: *\nDisallow: /\nDisallow: /*company\nAllow: /login\n")
+    assert not sf.allowed("https://career5.successfactors.eu/career?company=AlMaraiP")
 
 
 # --- Правила сбора ---

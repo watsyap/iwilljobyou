@@ -1,21 +1,26 @@
-"""Карьерные сайты, где у страницы вакансии есть разметка JobPosting (JSON-LD): Calo, Job.am и т. п.
+"""Карьерные сайты с разметкой JobPosting на странице вакансии: Calo, Job.am, Staff.am, Qatar Airways, SSP, Nestlé.
 
-Со страниц списка берём ссылки на вакансии по шаблону, затем открываем страницы вакансий.
-Вакансию принимаем, только если в JSON-LD есть название, а на странице — ссылка и описание.
+Список вакансий — обычная страница со ссылками, RSS-лента или карта сайта (sitemap.xml, свежие первыми).
+Ссылки на вакансии отбираются по шаблону, затем открываются страницы вакансий.
+Разметка — JSON-LD или microdata (itemprop). Если в разметке нет описания, его можно взять
+из блока страницы (params.description_selector).
+Вакансию принимаем, только если есть название, https-ссылка и описание.
 robots.txt соблюдается, между запросами — пауза (Crawl-delay сайта, но не меньше секунды).
 """
 
+import html as html_lib
 import json
 import re
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import unquote, urljoin, urlsplit
 
 import aiohttp
 from bs4 import BeautifulSoup
 
 from app.sources import robots
 from app.sources.ats import _date, _text
-from app.sources.base import Adapter, Item, SourceError, http_session
+from app.sources.base import Adapter, Item, SourceError, html_to_text, http_session
+from app.sources.rss import parse_feed
 
 USER_AGENT = "Mozilla/5.0 (compatible; iwilljobyou/0.1; +https://iwilljobyou.vercel.app)"
 DETAIL_LIMIT = 20
@@ -70,9 +75,11 @@ def _salary(posting: dict) -> str | None:
     return f"{amount} {salary.get('currency') or ''}".strip() if amount else None
 
 
-def posting_item(posting: dict, url: str) -> Item | None:
+def posting_item(posting: dict, url: str, fallback_description: str | None = None) -> Item | None:
     title = (posting.get("title") or "").strip()
-    description = posting.get("description") or ""
+    description = posting.get("description") or fallback_description or ""
+    if not html_to_text(description).strip():
+        return None
     if not title or not description or not url.startswith("https://"):
         return None
     org = posting.get("hiringOrganization")
@@ -86,19 +93,68 @@ def posting_item(posting: dict, url: str) -> Item | None:
     )
 
 
-def list_links(html: str, base_url: str, pattern: re.Pattern) -> list[tuple[str, str]]:
-    """(ссылка, текст ссылки) на страницы вакансий из страницы списка, без повторов."""
+def microdata_postings(html: str) -> list[dict]:
+    """JobPosting в microdata (itemscope itemtype=schema.org/JobPosting) в виде словаря как у JSON-LD."""
     soup = BeautifulSoup(html, "html.parser")
+    found = []
+    for scope in soup.find_all(attrs={"itemtype": re.compile(r"schema\.org/JobPosting", re.I)}):
+        def prop(name: str) -> str | None:
+            el = scope.find(attrs={"itemprop": name})
+            if el is None:
+                return None
+            return el.get("content") or el.get_text(" ", strip=True)
+
+        description = scope.find(attrs={"itemprop": "description"})
+        found.append(
+            {
+                "title": prop("title"),
+                "description": str(description) if description else None,
+                "datePosted": prop("datePosted"),
+                "hiringOrganization": {"name": prop("hiringOrganization")},
+                "jobLocation": {"address": {"addressLocality": prop("jobLocation")}},
+            }
+        )
+    return found
+
+
+def selector_text(html: str, selector: str) -> str | None:
+    soup = BeautifulSoup(html, "html.parser")
+    for tag in soup(["script", "style", "nav", "header", "footer"]):
+        tag.decompose()
+    el = soup.select_one(selector)
+    return str(el) if el else None
+
+
+def _slug_title(url: str) -> str:
+    """Название из адреса вида /job/Dubai-Head-Chef/123/ — для фильтра профессий по карте сайта."""
+    path = unquote(urlsplit(url).path).strip("/").split("/")
+    words = max(path, key=len) if path else ""
+    return re.sub(r"[-_]+", " ", words)
+
+
+def list_links(body: str, base_url: str, pattern: re.Pattern) -> list[tuple[str, str]]:
+    """(ссылка, название) на страницы вакансий: из HTML, RSS или sitemap.xml, без повторов."""
+    head = body[:2000].lower()
+    if "<urlset" in head:
+        # Карта сайта: свежие первыми, название — из адреса
+        entries = re.findall(r"<url>\s*<loc>([^<]+)</loc>(?:\s*<lastmod>([^<]+)</lastmod>)?", body)
+        entries.sort(key=lambda e: e[1] or "", reverse=True)
+        candidates = [(html_lib.unescape(loc.strip()), "") for loc, _ in entries]
+        candidates = [(url, _slug_title(url)) for url, _ in candidates]
+    elif "<rss" in head or "<channel" in head:
+        candidates = [(item.url or "", item.payload.get("title") or item.title) for item in parse_feed(body)]
+    else:
+        soup = BeautifulSoup(body, "html.parser")
+        candidates = [(a["href"], a.get_text(" ", strip=True)) for a in soup.find_all("a", href=True)]
     seen, links = set(), []
-    for a in soup.find_all("a", href=True):
-        href = a["href"]
-        if not pattern.search(href):
+    for href, text in candidates:
+        if not href or not pattern.search(href):
             continue
         url = urljoin(base_url, href).split("#")[0]
         if url in seen:
             continue
         seen.add(url)
-        links.append((url, a.get_text(" ", strip=True)))
+        links.append((url, text))
     return links
 
 
@@ -142,8 +198,10 @@ class JsonLdSiteAdapter(Adapter):
                 if filter_on_list and title_ok and text and not title_ok(text):
                     continue
                 await host.wait()
-                for posting in job_postings(await self._get(http, url)):
-                    item = posting_item(posting, url)
+                page = await self._get(http, url)
+                fallback = selector_text(page, params["description_selector"]) if params.get("description_selector") else None
+                for posting in job_postings(page) or microdata_postings(page):
+                    item = posting_item(posting, url, fallback)
                     if item and (not title_ok or title_ok(item.title)):
                         items.append(item)
                         break

@@ -94,8 +94,13 @@ cp .env.example .env
 «🩺 Проверить», а источник без адаптера, с блокировкой или непроверенный экспериментальный включить нельзя.
 
 Адаптеры: Remotive и ATS (Greenhouse, Lever, SmartRecruiters, Workable, Oracle Recruiting) — `app/sources/ats.py`;
-сайты с разметкой JobPosting — `app/sources/jsonld.py` (Calo, Job.am); Jobs.ge — `app/sources/sites/jobs_ge.py`.
-HTML-адаптеры соблюдают robots.txt и Crawl-delay (`app/sources/robots.py`). Для всех источников при сборе:
+сайты с разметкой JobPosting — `app/sources/jsonld.py` (Calo, Job.am, Staff.am, Qatar Airways, SSP, Nestlé);
+Jobs.ge — `app/sources/sites/jobs_ge.py`. Список вакансий для `jsonld` — HTML-страница, RSS-лента или sitemap.xml
+(свежие первыми), разметка на странице вакансии — JSON-LD или microdata; описание, которого нет в разметке, можно
+взять из блока страницы (`params.description_selector`).
+HTML-адаптеры соблюдают robots.txt, включая шаблоны `*` и `$`, и Crawl-delay (`app/sources/robots.py`).
+Почему не подключены остальные карьерные сайты (robots.txt запрещает, нет описания, просроченный сертификат
+и т. п.) — в поле `note` каталога и в карточке источника в админке. Для всех источников при сборе:
 фильтр профессий по названию (`app/sources/relevance.py`), для источников каталога — только https-ссылки,
 дедупликация по URL между источниками и не больше 100 новых записей за запуск.
 
