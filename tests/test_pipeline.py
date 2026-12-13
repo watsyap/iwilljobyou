@@ -63,6 +63,27 @@ def test_hh_never_requests_a_new_token():
     assert "api.hh.ru/token" not in inspect.getsource(hh)
 
 
+
+async def test_hh_per_page_and_areas(monkeypatch):
+    from app.sources import hh
+
+    sent = []
+
+    async def fake_get(self, http, query):
+        sent.append(query)
+        return {"items": [], "pages": 1}
+
+    monkeypatch.setenv("HH_APP_TOKEN", "test")
+    monkeypatch.setattr(hh.HHAdapter, "_get", fake_get)
+    adapter = hh.HHAdapter()
+    params = adapter.clean_params({"text": "повар", "areas": ["113", "97"], "per_page": 500, "max_pages": 1})
+    assert params["per_page"] == 100
+    await adapter.fetch({**params, "per_page": 40})
+    query = dict(sent[0])
+    assert query["per_page"] == "40" and query["search_field"] == "name"
+    assert [v for k, v in sent[0] if k == "area"] == ["113", "97"]
+    assert adapter.describe(params) == "«повар», Россия, Узбекистан"
+
 class FakeAdapter(Adapter):
     kind = "rss"
     name = "RSS"

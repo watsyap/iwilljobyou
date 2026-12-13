@@ -41,6 +41,7 @@ def food_check():
         ("Food Safety Officer", True),
         ("Повар-универсал", True),
         ("Кладовщик на склад", True),
+        ("Кухонный работник", True),
         ("Senior Software Engineer", False),
         ("Influencer Partnerships Specialist", False),
         ("Remote Office Assistant", False),

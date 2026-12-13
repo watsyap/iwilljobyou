@@ -27,6 +27,10 @@ AREAS = {
     "2": "Санкт-Петербург",
     "40": "Казахстан",
     "16": "Беларусь",
+    "97": "Узбекистан",
+    "48": "Кыргызстан",
+    "9": "Азербайджан",
+    "28": "Грузия",
 }
 
 
@@ -97,6 +101,8 @@ class HHAdapter(Adapter):
             "search_in_name_only": bool(params.get("search_in_name_only", True)),
             "period_days": int(params.get("period_days", 3)),
             "max_pages": int(params.get("max_pages", 5)),
+            # Сколько самых свежих брать за страницу: держит объём hh в пределах дневного лимита разбора
+            "per_page": max(1, min(int(params.get("per_page", PER_PAGE)), PER_PAGE)),
         }
 
     def describe(self, params: dict[str, Any]) -> str:
@@ -113,7 +119,7 @@ class HHAdapter(Adapter):
 
         query: list[tuple[str, str]] = [
             ("text", params["text"]),
-            ("per_page", str(min(limit or PER_PAGE, PER_PAGE))),
+            ("per_page", str(min(limit or params.get("per_page", PER_PAGE), PER_PAGE))),
             ("order_by", "publication_time"),
             ("period", str(params.get("period_days", 3))),
         ]
