@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.models import RawPost, Source, Vacancy, utcnow
-from app.pipeline import geo
+from app.pipeline import credit, geo
 from app.pipeline.schema import PostAnalysis
 from app.seeker import spheres
 
@@ -86,6 +86,8 @@ class Settings:
 
 @dataclass
 class Stats:
+    credit_event: str | None = None
+    paused: bool = False
     posts: int = 0
     vacancies: int = 0
     errors: int = 0
@@ -170,6 +172,10 @@ async def _posts_today(session: AsyncSession) -> int:
     )
 
 
+def is_credit_error(result) -> bool:
+    return isinstance(result, anthropic.APIStatusError) and "credit balance" in str(result).casefold()
+
+
 async def run(
     sessionmaker: async_sessionmaker[AsyncSession],
     client: anthropic.AsyncAnthropic,
@@ -178,8 +184,13 @@ async def run(
     """Разбирает новые посты. Временные ошибки API оставляют пост в status=new до следующего запуска."""
     stats = Stats()
     async with sessionmaker() as session:
+        mode = await credit.begin(session)
+        if mode is None:
+            stats.paused = True
+            return stats
         budget = settings.max_posts_per_day - await _posts_today(session)
         if budget <= 0:
+            await session.commit()
             log.warning("Дневной лимит разбора (%s постов) исчерпан", settings.max_posts_per_day)
             return stats
 
@@ -201,23 +212,37 @@ async def run(
                 .join(Source, Source.id == RawPost.source_id)
                 .where(RawPost.status == "new")
                 .order_by(RawPost.posted_at.desc())
-                .limit(min(BATCH_SIZE, budget))
+                .limit(1 if mode != credit.ACTIVE else min(BATCH_SIZE, budget))
             )
         ).all()
         await session.commit()
 
-    semaphore = asyncio.Semaphore(CONCURRENCY)
-
-    async def one(post: RawPost, source: Source):
-        async with semaphore:
-            return await analyze(client, settings.model, build_user_message(post, source))
-
-    results = await asyncio.gather(*(one(p, s) for p, s in rows), return_exceptions=True)
+    results = []
+    # Не запускать следующий блок запросов после первого отказа по балансу.
+    for start in range(0, len(rows), CONCURRENCY):
+        chunk = rows[start:start + CONCURRENCY]
+        batch = await asyncio.gather(*(
+            analyze(client, settings.model, build_user_message(post, source)) for post, source in chunk
+        ), return_exceptions=True)
+        results.extend(batch)
+        if any(is_credit_error(result) for result in batch):
+            stats.paused = True
+            stats.deferred += len(rows) - len(results)
+            break
 
     async with sessionmaker() as session:
+        if stats.paused:
+            if await credit.transition(session, credit.PAUSED):
+                stats.credit_event = credit.PAUSED
+        elif mode != credit.ACTIVE and results and not isinstance(results[0], BaseException):
+            if await credit.transition(session, credit.ACTIVE) and mode == credit.PAUSED:
+                stats.credit_event = credit.ACTIVE
         patterns = await spheres.builtin_patterns(session)
         for (post, _), result in zip(rows, results):
             post = await session.get(RawPost, post.id)
+            if is_credit_error(result):
+                stats.deferred += 1
+                continue
             if isinstance(result, anthropic.AuthenticationError):
                 raise RuntimeError("Claude API не принял ключ — проверь ANTHROPIC_API_KEY") from result
             if isinstance(result, (PermanentError, anthropic.BadRequestError)):

@@ -19,7 +19,7 @@ from app.core.repo import employer as employer_repo
 from app.core.repo import kv, tasks, users
 from app.factory import bot_tokens, make_bot
 from app.jobs import cv, digest, employer
-from app.pipeline import collect, dedup, normalize
+from app.pipeline import collect, credit, dedup, normalize
 
 log = logging.getLogger(__name__)
 
@@ -76,8 +76,29 @@ async def handle_collect(ctx: Context, payload: dict[str, Any]) -> None:
         await session.commit()
 
 
+async def notify_credit(ctx: Context, event: str) -> None:
+    if not ctx.config:
+        return
+    message = (
+        "⚠️ Недостаточно средств на балансе Claude API. Сбор вакансий продолжается. "
+        "Разбор приостановлен. После пополнения бот проверит доступ на одной записи "
+        "при очередном запуске проверки (интервал 30 мин)."
+        if event == credit.PAUSED else
+        "✅ Claude API снова отвечает. Разбор вакансий возобновлён с учётом дневного лимита."
+    )
+    for admin_id in ctx.config.admin_ids:
+        try:
+            await ctx.bot(BotKind.SEEKER).send_message(admin_id, message)
+        except (TelegramAPIError, RuntimeError, TimeoutError):
+            log.warning("Не удалось уведомить администратора %s о балансе API", admin_id)
+
+
 async def handle_normalize(ctx: Context, payload: dict[str, Any]) -> bool:
     stats = await normalize.run(ctx.sessionmaker, ctx.claude, ctx.normalize_settings)
+    if stats.credit_event:
+        await notify_credit(ctx, stats.credit_event)
+    if stats.paused and not stats.posts:
+        return False
     async with ctx.sessionmaker() as session:
         dups = await dedup.run(session)
         await session.commit()
@@ -86,7 +107,7 @@ async def handle_normalize(ctx: Context, payload: dict[str, Any]) -> bool:
         stats.posts, stats.by_type, stats.vacancies, dups["duplicates"], stats.errors,
         stats.deferred, stats.skipped_old, stats.cost_usd,
     )
-    return bool(stats.posts or stats.errors)
+    return not stats.paused and bool(stats.posts or stats.errors)
 
 
 async def handle_digest(ctx: Context, payload: dict[str, Any]) -> None:
@@ -150,6 +171,8 @@ async def run_once(ctx: Context) -> bool:
     async with ctx.sessionmaker() as session:
         await kv.put(session, kv.WORKER_HEARTBEAT, utcnow().isoformat())
         await tasks.requeue_stale(session, STALE_TASK)
+        if await credit.prepare(session, normalize.MAX_POST_AGE_DAYS):
+            await collect.ensure_task(session, collect.NORMALIZE, {})
         await collect.schedule_due(session)
         await employer_repo.expire(session)
         if ctx.config is not None:

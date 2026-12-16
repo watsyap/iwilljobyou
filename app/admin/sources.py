@@ -22,6 +22,8 @@ from app.core.repo import vacancies as vacancies_repo
 from app.core.utils import fmt_dt
 from app.core.vacancy_text import CATEGORY_TITLES, short
 from app.jobs import kick
+from app.core.repo import kv
+from app.pipeline import credit
 from app.pipeline.collect import COLLECT, NORMALIZE, ensure_task
 from app.sources.base import SourceError
 from app.sources.hh import AREAS
@@ -175,6 +177,9 @@ async def card_text(session: AsyncSession, s: Source, config: Config) -> str:
         f"Карточки за {FEED_DAYS} дн.: в ленте до личных фильтров {stats['visible']}, "
         f"скрыто по географии {stats['geo']}, дублей {stats['duplicates']}",
     ])
+    state = await kv.get(session, credit.KEY)
+    if state and state.value == credit.PAUSED:
+        lines.append("⏸ Общая пауза разбора: недостаточно средств Claude API. Автопроверка каждые 30 мин.")
     if stats["errors"]:
         error = await sources_repo.latest_failure(session, s.id)
         if error:
