@@ -237,3 +237,21 @@ def test_dedup_rules():
     other = vacancy(6, 6, company="Другая", title="Другая должность",
                     apply_urls=["https://jobs.example.com/42"])
     assert dedup.find_original(other, [linked], set()) is linked
+
+
+async def test_worker_continues_normalization(harness, fake_rss, monkeypatch):
+    from app.jobs import tick
+
+    sm = harness.sessionmaker
+    sid = await add_source(sm)
+    async with sm() as session:
+        assert await collect.collect_source(session, sid) == 2
+        await session.commit()
+    monkeypatch.setattr(normalize, "BATCH_SIZE", 1)
+    skip = PostAnalysis(post_type="not_vacancy", not_vacancy_reason="реклама", vacancies=[])
+    ctx = tick.Context(sm, _claude=FakeClaude({"Бухгалтер": skip, "Курьер": skip}))
+    assert await tick.run_once(ctx)
+    assert await tick.run_once(ctx)
+    assert not await tick.run_once(ctx)
+    async with sm() as session:
+        assert await normalize.pending_count(session) == 0

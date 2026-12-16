@@ -419,3 +419,23 @@ def test_posting_with_escaped_html_and_empty_address():
     item = jsonld.posting_item(posting, "https://careers.msccruises.com/gb/en/job/1320/Junior-Sous-Chef")
     assert "<" not in item.text and "Your Purpose" in item.text and "Run the galley." in item.text
     assert "\n," not in item.text and ", \n" not in item.text
+
+
+async def test_manual_collection_commits_before_kick(harness, monkeypatch):
+    from app.core.models import Task
+    from app.jobs import kick
+
+    sid = await add_source(harness)
+    await login(harness)
+    calls = []
+
+    async def check_queue():
+        async with harness.sessionmaker() as session:
+            rows = list(await session.scalars(select(Task).where(Task.kind == collect.COLLECT)))
+            calls.append([task.payload for task in rows])
+        return True
+
+    monkeypatch.setattr(kick, "kick_tick", check_queue)
+    for _ in range(2):
+        await harness.click(ADMIN, Src(action="run", id=sid).pack())
+    assert calls == [[{"source_id": sid}]] * 2

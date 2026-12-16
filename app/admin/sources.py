@@ -20,6 +20,7 @@ from app.core.repo import sources as sources_repo
 from app.core.repo import vacancies as vacancies_repo
 from app.core.utils import fmt_dt
 from app.core.vacancy_text import CATEGORY_TITLES, short
+from app.jobs import kick
 from app.pipeline.collect import COLLECT, ensure_task
 from app.sources.base import SourceError
 from app.sources.hh import AREAS
@@ -213,7 +214,15 @@ def make_sources_router(kind: BotKind) -> Router:
             s.interval_minutes = INTERVALS[(i + 1) % len(INTERVALS)]
         elif callback_data.action == "run":
             queued = await ensure_task(session, COLLECT, {"source_id": s.id})
-            notice = ("Сбор поставлен в очередь" if queued else "Сбор уже в очереди") + _when(config)
+            # Telegram отклоняет edit_text без изменений. Сначала сохраняем задачу,
+            # чтобы отдельный вызов /tasks/tick уже видел её, даже при повторном нажатии.
+            await session.commit()
+            notice = "Сбор поставлен в очередь" if queued else "Сбор уже в очереди"
+            try:
+                await callback.answer(notice)
+            finally:
+                await kick.kick_tick()
+            return
         if callback_data.action != "open":
             log.info("Админ %s: источник %s → %s", callback.from_user.id, s.id, callback_data.action)
         await callback.message.edit_text(await card_text(session, s, config), reply_markup=card_markup(s))

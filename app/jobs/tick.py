@@ -63,7 +63,7 @@ class Context:
         self._bots.clear()
 
 
-Handler = Callable[[Context, dict[str, Any]], Awaitable[None]]
+Handler = Callable[[Context, dict[str, Any]], Awaitable[bool | None]]
 
 
 async def handle_ping(ctx: Context, payload: dict[str, Any]) -> None:
@@ -76,19 +76,17 @@ async def handle_collect(ctx: Context, payload: dict[str, Any]) -> None:
         await session.commit()
 
 
-async def handle_normalize(ctx: Context, payload: dict[str, Any]) -> None:
+async def handle_normalize(ctx: Context, payload: dict[str, Any]) -> bool:
     stats = await normalize.run(ctx.sessionmaker, ctx.claude, ctx.normalize_settings)
     async with ctx.sessionmaker() as session:
         dups = await dedup.run(session)
-        # Разбираем пачками: если остались новые посты и пачка прошла, ставим следующую
-        if stats.posts and await normalize.pending_count(session):
-            await collect.ensure_task(session, collect.NORMALIZE, {})
         await session.commit()
     log.info(
         "Разбор: постов %s (%s), вакансий %s, дублей %s, ошибок %s, отложено %s, старых %s, $%.4f",
         stats.posts, stats.by_type, stats.vacancies, dups["duplicates"], stats.errors,
         stats.deferred, stats.skipped_old, stats.cost_usd,
     )
+    return bool(stats.posts or stats.errors)
 
 
 async def handle_digest(ctx: Context, payload: dict[str, Any]) -> None:
@@ -162,17 +160,21 @@ async def run_once(ctx: Context) -> bool:
         return False
 
     error = None
+    progressed = False
     handler = HANDLERS.get(task.kind)
     try:
         if handler is None:
             raise LookupError(f"Нет обработчика для задачи {task.kind!r}")
-        await handler(ctx, task.payload)
+        progressed = await handler(ctx, task.payload)
     except Exception as e:
         log.exception("Задача %s (%s) упала", task.id, task.kind)
         error = repr(e)
 
     async with ctx.sessionmaker() as session:
         await tasks.finish(session, task.id, error)
+        # До finish текущая задача сама блокирует продолжение в ensure_task.
+        if task.kind == collect.NORMALIZE and progressed and await normalize.pending_count(session):
+            await collect.ensure_task(session, collect.NORMALIZE, {})
         await session.commit()
     return True
 
