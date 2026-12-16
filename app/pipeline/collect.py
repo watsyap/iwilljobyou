@@ -1,17 +1,19 @@
 """Сбор из источников и расписание сборов."""
 
 import logging
+import os
 from datetime import timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models import RawPost, Source, Task, utcnow
-from app.core.repo import tasks
+from app.core.repo import kv, tasks
 from app.pipeline.dedup import url_key
 from app.sources import relevance
 from app.sources.base import SourceError
 from app.sources.registry import get_adapter
+from app.sources.threads import COUNTRIES
 
 log = logging.getLogger(__name__)
 
@@ -105,8 +107,23 @@ async def ensure_task(session: AsyncSession, kind: str, payload: dict) -> bool:
     return True
 
 
+async def setup_threads(session: AsyncSession) -> None:
+    """Один раз при появлении токена. Выбор админа после запуска не перезаписываем."""
+    key = "threads_regions_v1"
+    if not os.getenv("THREADS_ACCESS_TOKEN", "").strip() or await kv.get(session, key):
+        return
+    existing = {s.params.get("country") for s in await session.scalars(select(Source).where(Source.kind == "threads"))}
+    for code, (name, *_) in COUNTRIES.items():
+        if code not in existing:
+            session.add(Source(kind="threads", title=f"Threads: {name}", params={"country": code},
+                               interval_minutes=360, enabled=True, publish_to_channel=False))
+    await kv.put(session, key, "ready")
+    await session.flush()
+
+
 async def schedule_due(session: AsyncSession) -> int:
     """Ставит сбор для включённых источников, у которых подошло время."""
+    await setup_threads(session)
     now = utcnow()
     scheduled = 0
     for source in await session.scalars(select(Source).where(Source.enabled.is_(True))):

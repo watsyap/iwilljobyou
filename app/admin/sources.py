@@ -27,6 +27,7 @@ from app.pipeline import credit
 from app.pipeline.collect import COLLECT, NORMALIZE, ensure_task
 from app.sources.base import SourceError
 from app.sources.hh import AREAS
+from app.sources.threads import COUNTRIES
 from app.sources.registry import ADAPTERS, get_adapter
 from app.tools import sources_catalog as catalog_tool
 
@@ -48,6 +49,7 @@ class AddSource(StatesGroup):
     rss_url = State()
     tg_channel = State()
     threads_user = State()
+    threads_search = State()
     confirm = State()
 
 
@@ -340,12 +342,38 @@ def make_sources_router(kind: BotKind) -> Router:
                     [_btn("🔎 Поиск на hh.ru", "add_kind", arg="hh")],
                     [_btn("📰 RSS-лента сайта", "add_kind", arg="rss")],
                     [_btn("✈️ Telegram-канал", "add_kind", arg="telegram")],
+                    [_btn("🌍 Threads по странам", "threads_countries")],
+                    [_btn("🔎 Поиск в Threads", "add_kind", arg="threads_search")],
                     [_btn("🧵 Аккаунт Threads", "add_kind", arg="threads")],
                     [_btn("« Назад", "list")],
                 ]
             ),
         )
         await callback.answer()
+
+    @router.callback_query(Src.filter(F.action == "threads_countries"))
+    async def country_menu(callback: CallbackQuery, session: AsyncSession) -> None:
+        current = {s.params["country"]: s for s in await sources_repo.list_all(session)
+                   if s.kind == "threads" and "country" in s.params}
+        buttons = []
+        for code, (name, *_) in COUNTRIES.items():
+            source = current.get(code)
+            if source:
+                buttons.append(_btn(("✅ " if source.enabled else "⏸ ") + name, "open", source.id))
+            else:
+                buttons.append(_btn("＋ " + name, "threads_country", arg=code))
+        rows = [buttons[i:i+2] for i in range(0, len(buttons), 2)]
+        rows.append([_btn("« К списку", "list")])
+        text = "Threads · выберите страну. Поиск по словам в публикациях, точное место работы определяется при разборе."
+        if get_adapter("threads").not_ready_reason():
+            text += "\n⚠️ На сервере нет THREADS_ACCESS_TOKEN. Нужен доступ threads_keyword_search."
+        await callback.message.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+        await callback.answer()
+
+    @router.callback_query(Src.filter(F.action == "threads_country"))
+    async def country_preview(callback: CallbackQuery, callback_data: Src, state: FSMContext) -> None:
+        await callback.answer("Проверяю доступ к Threads…")
+        await preview(callback.message, state, "threads", {"country": callback_data.arg})
 
     @router.callback_query(Src.filter(F.action == "add_kind"))
     async def add_kind(callback: CallbackQuery, callback_data: Src, state: FSMContext) -> None:
@@ -360,6 +388,7 @@ def make_sources_router(kind: BotKind) -> Router:
                 "✈️ Пришли публичный канал: @username или ссылку t.me/username.\n"
                 "Читаю через веб-превью t.me/s/, поэтому закрытые каналы пока не подойдут.",
             ),
+            "threads_search": (AddSource.threads_search, "🔎 Введи один запрос для поиска свежих постов Threads, например «вакансии Тбилиси». Не отправляй токен в чат."),
             "threads": (AddSource.threads_user, "🧵 Пришли аккаунт Threads: @username или ссылку threads.net/@username"),
         }
         new_state, prompt = state_and_prompt[callback_data.arg]
@@ -432,6 +461,10 @@ def make_sources_router(kind: BotKind) -> Router:
     async def add_tg_channel(message: Message, state: FSMContext) -> None:
         await preview(message, state, "telegram", {"channel": message.text})
 
+    @router.message(AddSource.threads_search, F.text)
+    async def search_threads(message: Message, state: FSMContext) -> None:
+        await preview(message, state, "threads", {"query": message.text})
+
     @router.message(AddSource.threads_user, F.text)
     async def add_threads_user(message: Message, state: FSMContext) -> None:
         await preview(message, state, "threads", {"username": message.text})
@@ -444,8 +477,19 @@ def make_sources_router(kind: BotKind) -> Router:
         await state.clear()
         adapter = get_adapter(data["kind"])
         title = f"{adapter.name}: {adapter.describe(data['params'])}"[:256]
+        if data["kind"] == "threads" and "country" in data["params"]:
+            for current in await sources_repo.list_all(session):
+                if current.kind == "threads" and current.params == data["params"]:
+                    await callback.answer("Страна уже подключена. Откройте её в списке источников.", show_alert=True)
+                    return
         s = await sources_repo.create(session, data["kind"], title, data["params"], callback.from_user.id)
         await ensure_task(session, COLLECT, {"source_id": s.id})
+        if s.kind == "threads":
+            if "country" in s.params:
+                s.interval_minutes = 360
+            await session.commit()
+            if not adapter.not_ready_reason():
+                await kick.kick_tick()
         log.info("Админ %s подключил источник %s (%s)", callback.from_user.id, s.id, title)
         await callback.message.edit_text(f"✅ Источник подключён, первый сбор в очереди{_when(config)}.")
         await callback.message.answer(await card_text(session, s, config), reply_markup=await source_markup(session, s))
