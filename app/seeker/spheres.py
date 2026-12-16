@@ -207,7 +207,7 @@ def build_matcher(seeker: Seeker, spheres: list[Sphere]) -> Matcher:
         used.update(id(p) for p in own)
         ship = sphere.key == SHIPS
         if own:
-            terms = [t for p in own for t in p.get("terms") or []]
+            terms = [t for p in own for t in (p.get("terms") or [p["title"]])]
             rules.append(Rule(compile_terms(terms), ship=ship))
         else:
             # Суда: любая вакансия на судне, термины не нужны

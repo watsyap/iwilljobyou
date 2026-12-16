@@ -1,9 +1,12 @@
+from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.models import RawPost, Source, Vacancy
+from app.core.models import RawPost, Source, Vacancy, utcnow
+from app.core.repo.seeker import FEED_DAYS
+from app.pipeline.match import feed_conditions
 
 
 async def list_all(session: AsyncSession) -> list[Source]:
@@ -52,3 +55,29 @@ async def totals(session: AsyncSession, source_id: int) -> dict[str, int]:
         )
     )
     return {"posts": posts, "cards": cards, "unique": unique}
+
+
+async def activity(session: AsyncSession, ids: list[int]) -> dict[int, dict[str, int]]:
+    """Два групповых запроса на страницу, без размножения постов при нескольких карточках."""
+    now = utcnow()
+    day = now - timedelta(days=1)
+    data = {i: dict(received=0, waiting=0, errors=0, visible=0, geo=0, duplicates=0) for i in ids}
+    if not ids:
+        return data
+    posts = select(
+        RawPost.source_id,
+        func.count().filter(RawPost.collected_at >= day),
+        func.count().filter(RawPost.status == "new"),
+        func.count().filter(RawPost.status == "error", RawPost.collected_at >= day),
+    ).where(RawPost.source_id.in_(ids)).group_by(RawPost.source_id)
+    for sid, received, waiting, errors in await session.execute(posts):
+        data[sid].update(received=received, waiting=waiting, errors=errors)
+    cards = select(
+        Vacancy.source_id,
+        func.count().filter(*feed_conditions(now)),
+        func.count().filter(Vacancy.duplicate_of.is_(None), Vacancy.geo_ok.is_not(True)),
+        func.count().filter(Vacancy.duplicate_of.is_not(None)),
+    ).where(Vacancy.source_id.in_(ids), Vacancy.created_at >= now - timedelta(days=FEED_DAYS)).group_by(Vacancy.source_id)
+    for sid, visible, geo, duplicates in await session.execute(cards):
+        data[sid].update(visible=visible, geo=geo, duplicates=duplicates)
+    return data

@@ -271,3 +271,40 @@ async def test_digest_limit_after_trial(harness, clock):
     config = dataclasses.replace(harness.config, digest_limit_after_trial=2)
     async with harness.sessionmaker() as session:
         assert await digest.send_digest(session, harness.bots[BotKind.SEEKER], config, ALICE.id) == 2
+
+
+def test_keyword_boundaries_and_normalization():
+    assert not match.keywords_ok(v(title="Waiter"), ["IT"])
+    assert match.keywords_ok(v(title="IT specialist"), ["it"])
+    assert match.keywords_ok(v(title="Требуются повара"), ["повар"])
+    assert match.keywords_ok(v(title="Стажёр"), ["стажер"])
+
+
+async def test_feed_searches_past_first_batch(harness, monkeypatch):
+    monkeypatch.setattr(match, "SCAN_LIMIT", 1)
+    await harness.say(ALICE, "/start")
+    first = await add(harness, title="Курьер", city="Тбилиси", work_format="office")
+    second = await add(harness, title="Повар", city="Тбилиси", work_format="office")
+    await add(harness, title="Кладовщик", city="Москва", work_format="office")
+    await set_filters(harness, city="Tbilisi")
+    async with harness.sessionmaker() as session:
+        user = await session.get(Seeker, ALICE.id)
+        assert [x.id for x in await match.matching(session, user, limit=1)] == [second]
+        assert [x.id for x in await match.matching(session, user, offset=1)] == [first]
+
+
+async def test_source_activity_separates_raw_and_visible(harness):
+    from app.core.repo import sources
+
+    vid = await add(harness, title="Повар")
+    await add(harness, title="Скрытая", geo_ok=False)
+    await add(harness, title="Дубль", duplicate_of=vid)
+    await add(harness, title="Старая", created_at=utcnow() - timedelta(days=31))
+    async with harness.sessionmaker() as session:
+        sid = (await session.get(Vacancy, vid)).source_id
+        session.add(RawPost(source_id=sid, external_id="pending", text="x", status="new"))
+        session.add(RawPost(source_id=sid, external_id="failed", text="x", status="error"))
+        await session.flush()
+        stats = await sources.activity(session, [sid, 999])
+        assert stats[sid] == dict(received=6, waiting=1, errors=1, visible=1, geo=1, duplicates=1)
+        assert not any(stats[999].values())

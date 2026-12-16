@@ -9,11 +9,12 @@ SQLite не умеет сравнивать кириллицу без учёта
 import re
 from datetime import datetime
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models import Application, Delivery, Seeker, Vacancy, utcnow
 from app.seeker import spheres
+from app.sources.relevance import compile_terms, normalize
 
 # Сколько свежих вакансий просматривать за раз, прежде чем фильтровать в Python
 SCAN_LIMIT = 500
@@ -86,8 +87,9 @@ def keywords_ok(v: Vacancy, keywords: list[str] | None) -> bool:
     haystack = " ".join(
         part or ""
         for part in (v.title, v.company, v.summary, v.requirements, v.responsibilities, " ".join(v.skills or []))
-    ).casefold()
-    return any(kw.casefold() in haystack for kw in keywords)
+    )
+    pattern = compile_terms(keywords)
+    return pattern is None or bool(pattern.search(normalize(haystack)))
 
 
 def matches(v: Vacancy, seeker: Seeker, matcher: spheres.Matcher | None = None) -> bool:
@@ -109,6 +111,18 @@ def has_filters(seeker: Seeker) -> bool:
     )
 
 
+def feed_conditions(now: datetime):
+    """Общие условия показа до личных фильтров и истории откликов."""
+    return (
+        Vacancy.duplicate_of.is_(None),
+        # Только разрешённые страны (app/pipeline/geo.py); неклассифицированные не показываем
+        Vacancy.geo_ok.is_(True),
+        # Вакансии работодателей — только опубликованные и не истёкшие
+        Vacancy.status == "published",
+        or_(Vacancy.expires_at.is_(None), Vacancy.expires_at > now),
+    )
+
+
 async def matching(
     session: AsyncSession,
     seeker: Seeker,
@@ -119,14 +133,10 @@ async def matching(
     limit: int = 20,
 ) -> list[Vacancy]:
     """Подходящие уникальные вакансии, свежие первыми, без тех, на которые человек откликнулся."""
-    now = utcnow()
+    if limit <= 0:
+        return []
     query = select(Vacancy).where(
-        Vacancy.duplicate_of.is_(None),
-        # Только разрешённые страны (app/pipeline/geo.py); неклассифицированные не показываем
-        Vacancy.geo_ok.is_(True),
-        # Вакансии работодателей — только опубликованные и не истёкшие
-        Vacancy.status == "published",
-        or_(Vacancy.expires_at.is_(None), Vacancy.expires_at > now),
+        *feed_conditions(utcnow()),
         Vacancy.id.not_in(
             select(Application.vacancy_id).where(
                 Application.seeker_id == seeker.tg_id, Application.vacancy_id.is_not(None)
@@ -141,7 +151,20 @@ async def matching(
         query = query.where(
             Vacancy.id.not_in(select(Delivery.vacancy_id).where(Delivery.seeker_id == seeker.tg_id))
         )
-    query = query.order_by(Vacancy.posted_at.desc(), Vacancy.id.desc()).limit(SCAN_LIMIT)
+    query = query.order_by(func.coalesce(Vacancy.posted_at, Vacancy.created_at).desc(), Vacancy.id.desc())
     matcher = spheres.build_matcher(seeker, await spheres.by_ids(session, seeker.spheres))
-    found = [v for v in await session.scalars(query) if matches(v, seeker, matcher)]
-    return found[offset:offset + limit]
+    rows = await session.stream_scalars(query.execution_options(yield_per=SCAN_LIMIT))
+    found = []
+    try:
+        async for vacancy in rows:
+            if not matches(vacancy, seeker, matcher):
+                continue
+            if offset:
+                offset -= 1
+                continue
+            found.append(vacancy)
+            if len(found) >= limit:
+                break
+    finally:
+        await rows.close()
+    return found

@@ -17,6 +17,7 @@ from app.core.config import Config
 from app.core.middlewares import IsAdmin
 from app.core.models import BotKind, Source, utcnow
 from app.core.repo import sources as sources_repo
+from app.core.repo.seeker import FEED_DAYS
 from app.core.repo import vacancies as vacancies_repo
 from app.core.utils import fmt_dt
 from app.core.vacancy_text import CATEGORY_TITLES, short
@@ -136,6 +137,13 @@ async def card_text(session: AsyncSession, s: Source, config: Config) -> str:
     if s.last_error:
         lines.append(f"⚠️ Ошибка: {escape(s.last_error)}")
     lines.append(f"Собрано: {totals['posts']} записей → {totals['unique']} уникальных вакансий")
+    stats = (await sources_repo.activity(session, [s.id]))[s.id]
+    lines.extend([
+        f"За 24 ч: записей {stats['received']}, ошибок разбора {stats['errors']}",
+        f"Ждут разбора: {stats['waiting']}",
+        f"Карточки за {FEED_DAYS} дн.: в ленте до личных фильтров {stats['visible']}, "
+        f"скрыто по географии {stats['geo']}, дублей {stats['duplicates']}",
+    ])
     return "\n".join(lines)
 
 
@@ -160,6 +168,23 @@ def make_sources_router(kind: BotKind) -> Router:
         on = sum(1 for s in items if s.enabled)
         text = f"🔌 <b>Источники вакансий</b>: {len(items)}, включено {on}\n\n"
         text += "✅ включён · ⏸ выключен · 🧪 экспериментальный. Нажми на источник, чтобы настроить его." if items else "Пока ни одного источника."
+        chunk = _sorted(items)[page * PAGE:(page + 1) * PAGE]
+        if chunk:
+            activity = await sources_repo.activity(session, [s.id for s in chunk])
+            text += f"\n\n<b>Записи за 24 ч · в ленте за {FEED_DAYS} дн.</b> (до личных фильтров)"
+            for source in chunk:
+                stats = activity[source.id]
+                if source.last_error:
+                    note = "ошибка сбора"
+                elif source.health in ("blocked", "needs_config", "error"):
+                    note = HEALTH[source.health]
+                elif not source.last_run_at:
+                    note = "сборов не было"
+                else:
+                    note = f"последний сбор +{source.last_new}"
+                if stats["waiting"]:
+                    note += f", ждут разбора {stats['waiting']}"
+                text += f"\n{stats['received']} · {stats['visible']} — {escape(source.title[:45])} ({note})"
         if edit:
             await target.edit_text(text, reply_markup=list_markup(items, page))
         else:

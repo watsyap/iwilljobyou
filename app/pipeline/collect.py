@@ -37,6 +37,7 @@ async def collect_source(session: AsyncSession, source_id: int) -> int:
         items = await get_adapter(source.kind).fetch(source.params, known=known, title_ok=title_ok)
     except (SourceError, KeyError) as e:
         mark_health(source, "error", str(e))
+        source.last_new = 0
         source.last_error = str(e)[:500]
         log.warning("Источник %s (%s): %s", source.id, source.title, e)
         return 0
