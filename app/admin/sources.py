@@ -22,7 +22,7 @@ from app.core.repo import vacancies as vacancies_repo
 from app.core.utils import fmt_dt
 from app.core.vacancy_text import CATEGORY_TITLES, short
 from app.jobs import kick
-from app.pipeline.collect import COLLECT, ensure_task
+from app.pipeline.collect import COLLECT, NORMALIZE, ensure_task
 from app.sources.base import SourceError
 from app.sources.hh import AREAS
 from app.sources.registry import ADAPTERS, get_adapter
@@ -98,6 +98,37 @@ def list_markup(items: list[Source], page: int = 0) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def failure_reason(note: str | None) -> str:
+    # Не отправляем в Telegram сырой ответ API, текст поста или секреты.
+    message = (note or "").casefold()
+    for token, label in (
+        ("credit balance", "недостаточно средств на балансе API Claude"),
+        ("billing", "ошибка оплаты API Claude"),
+        ("prompt is too long", "слишком длинный текст запроса"),
+        ("too many optional", "слишком много необязательных полей схемы"),
+        ("output_format", "API отклонил формат ответа"),
+        ("output_config", "API отклонил настройки ответа"),
+        ("invalid schema", "API отклонил схему ответа"),
+        ("max_tokens", "проблема с лимитом длины ответа"),
+        ("не по схеме", "ответ не соответствует схеме вакансии"),
+        ("отказалась", "модель отказалась разбирать запись"),
+        ("error code: 400", "API Claude отклонил запрос (HTTP 400)"),
+        ("typeerror:", "ошибка типов при вызове обработчика"),
+        ("attributeerror:", "ошибка обращения к полю при разборе"),
+    ):
+        if token in message:
+            return label
+    return "причина не распознана, проверьте журнал сервера по номеру записи"
+
+
+async def source_markup(session: AsyncSession, s: Source) -> InlineKeyboardMarkup:
+    markup = card_markup(s)
+    error = await sources_repo.latest_failure(session, s.id)
+    if error:
+        markup.inline_keyboard.insert(2, [_btn(f"↻ Повторить разбор №{error.id} (API)", "retry", s.id, str(error.id))])
+    return markup
+
+
 def card_markup(s: Source) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
@@ -144,6 +175,10 @@ async def card_text(session: AsyncSession, s: Source, config: Config) -> str:
         f"Карточки за {FEED_DAYS} дн.: в ленте до личных фильтров {stats['visible']}, "
         f"скрыто по географии {stats['geo']}, дублей {stats['duplicates']}",
     ])
+    if stats["errors"]:
+        error = await sources_repo.latest_failure(session, s.id)
+        if error:
+            lines.append(f"⚠️ Последняя ошибка разбора №{error.id}: {failure_reason(error.note)}.")
     return "\n".join(lines)
 
 
@@ -201,6 +236,20 @@ def make_sources_router(kind: BotKind) -> Router:
         await show_list(callback.message, session, edit=True, page=page)
         await callback.answer()
 
+    @router.callback_query(Src.filter(F.action == "retry"))
+    async def retry_parse(callback: CallbackQuery, callback_data: Src, session: AsyncSession) -> None:
+        if not callback_data.arg.isdecimal() or not await sources_repo.retry_failure(
+            session, callback_data.id, int(callback_data.arg)
+        ):
+            await callback.answer("Запись уже обработана, в очереди или устарела.", show_alert=True)
+            return
+        await ensure_task(session, NORMALIZE, {})
+        await session.commit()
+        try:
+            await callback.answer("Одна запись возвращена в очередь. Откройте карточку позже.", show_alert=True)
+        finally:
+            await kick.kick_tick()
+
     @router.callback_query(Src.filter(F.action == "check"))
     async def check_source(
         callback: CallbackQuery, callback_data: Src, session: AsyncSession, config: Config
@@ -216,7 +265,7 @@ def make_sources_router(kind: BotKind) -> Router:
         text = await card_text(session, s, config)
         if result.sample:
             text += "\n\nПример:\n" + "\n".join(f"• {escape(line)}" for line in result.sample)
-        await callback.message.edit_text(text, reply_markup=card_markup(s), disable_web_page_preview=True)
+        await callback.message.edit_text(text, reply_markup=await source_markup(session, s), disable_web_page_preview=True)
 
     @router.callback_query(Src.filter(F.action.in_({"open", "toggle", "interval", "run"})))
     async def source_action(
@@ -250,7 +299,7 @@ def make_sources_router(kind: BotKind) -> Router:
             return
         if callback_data.action != "open":
             log.info("Админ %s: источник %s → %s", callback.from_user.id, s.id, callback_data.action)
-        await callback.message.edit_text(await card_text(session, s, config), reply_markup=card_markup(s))
+        await callback.message.edit_text(await card_text(session, s, config), reply_markup=await source_markup(session, s))
         await callback.answer(notice)
 
     @router.callback_query(Src.filter(F.action == "delete"))
@@ -394,7 +443,7 @@ def make_sources_router(kind: BotKind) -> Router:
         await ensure_task(session, COLLECT, {"source_id": s.id})
         log.info("Админ %s подключил источник %s (%s)", callback.from_user.id, s.id, title)
         await callback.message.edit_text(f"✅ Источник подключён, первый сбор в очереди{_when(config)}.")
-        await callback.message.answer(await card_text(session, s, config), reply_markup=card_markup(s))
+        await callback.message.answer(await card_text(session, s, config), reply_markup=await source_markup(session, s))
         await send_admin_menu(callback.message, kind)
         await callback.answer()
 

@@ -439,3 +439,29 @@ async def test_manual_collection_commits_before_kick(harness, monkeypatch):
     for _ in range(2):
         await harness.click(ADMIN, Src(action="run", id=sid).pack())
     assert calls == [[{"source_id": sid}]] * 2
+
+
+async def test_admin_failure_reason_and_retry(harness, monkeypatch):
+    from app.core.models import Task
+    from app.jobs import kick
+    from unittest.mock import AsyncMock
+
+    sid = await add_source(harness, params={"url": "https://example.org"})
+    other = await add_source(harness)
+    async with harness.sessionmaker() as session:
+        post = RawPost(source_id=sid, external_id="one", text="x", status="error",
+                       note="Error code: 400 credit balance too low private-value")
+        session.add(post)
+        await session.commit()
+        pid = post.id
+    await login(harness)
+    message = joined(await harness.click(ADMIN, Src(action="open", id=sid).pack()))
+    assert "балансе" in message and "private-value" not in message
+    wake = AsyncMock()
+    monkeypatch.setattr(kick, "kick_tick", wake)
+    for target in (other, sid, sid):
+        await harness.click(ADMIN, Src(action="retry", id=target, arg=str(pid)).pack())
+    wake.assert_awaited_once()
+    async with harness.sessionmaker() as session:
+        assert (await session.get(RawPost, pid)).status == "new"
+        assert await session.scalar(select(func.count()).select_from(Task).where(Task.kind == collect.NORMALIZE)) == 1

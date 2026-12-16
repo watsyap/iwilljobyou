@@ -1,7 +1,7 @@
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.models import RawPost, Source, Vacancy, utcnow
@@ -81,3 +81,28 @@ async def activity(session: AsyncSession, ids: list[int]) -> dict[int, dict[str,
     for sid, visible, geo, duplicates in await session.execute(cards):
         data[sid].update(visible=visible, geo=geo, duplicates=duplicates)
     return data
+
+
+def _recent_failure(source_id: int):
+    return (
+        RawPost.source_id == source_id,
+        RawPost.status == "error",
+        RawPost.collected_at >= utcnow() - timedelta(days=1),
+        ~select(Vacancy.id).where(Vacancy.raw_post_id == RawPost.id).exists(),
+    )
+
+
+async def latest_failure(session: AsyncSession, source_id: int):
+    return (await session.execute(
+        select(RawPost.id, RawPost.note).where(*_recent_failure(source_id))
+        .order_by(RawPost.normalized_at.desc(), RawPost.id.desc()).limit(1)
+    )).first()
+
+
+async def retry_failure(session: AsyncSession, source_id: int, post_id: int) -> bool:
+    result = await session.execute(
+        update(RawPost).where(RawPost.id == post_id, *_recent_failure(source_id))
+        .values(status="new", normalized_at=None, note=None)
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1
